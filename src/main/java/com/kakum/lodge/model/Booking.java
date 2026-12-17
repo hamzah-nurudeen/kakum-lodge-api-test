@@ -11,15 +11,16 @@ public class Booking {
     private final String guestName;
     private final String phone;
     private final BookingStatus status;
+    private final Quote quote;
 
-    /** A new or updated booking, which is always confirmed. */
+    /** A new or updated booking: confirmed, and not yet priced (see {@link #priced}). */
     public Booking(Long id, Long cabinId, LocalDate checkIn, LocalDate checkOut,
                    int guests, String guestName, String phone) {
-        this(id, cabinId, checkIn, checkOut, guests, guestName, phone, BookingStatus.CONFIRMED);
+        this(id, cabinId, checkIn, checkOut, guests, guestName, phone, BookingStatus.CONFIRMED, null);
     }
 
     public Booking(Long id, Long cabinId, LocalDate checkIn, LocalDate checkOut,
-                   int guests, String guestName, String phone, BookingStatus status) {
+                   int guests, String guestName, String phone, BookingStatus status, Quote quote) {
         this.id = id;
         this.cabinId = cabinId;
         this.checkIn = checkIn;
@@ -28,11 +29,17 @@ public class Booking {
         this.guestName = guestName;
         this.phone = phone;
         this.status = status;
+        this.quote = quote;
     }
 
     /** The same booking, cancelled. Bookings are immutable, so this returns a copy. */
     public Booking cancelled() {
-        return new Booking(id, cabinId, checkIn, checkOut, guests, guestName, phone, BookingStatus.CANCELLED);
+        return new Booking(id, cabinId, checkIn, checkOut, guests, guestName, phone, BookingStatus.CANCELLED, quote);
+    }
+
+    /** The same booking, carrying the price it was quoted at. */
+    public Booking priced(Quote quote) {
+        return new Booking(id, cabinId, checkIn, checkOut, guests, guestName, phone, status, quote);
     }
 
     public boolean isConfirmed() { return status == BookingStatus.CONFIRMED; }
@@ -45,4 +52,5 @@ public class Booking {
     public String getGuestName() { return guestName; }
     public String getPhone() { return phone; }
     public BookingStatus getStatus() { return status; }
+    public Quote getQuote() { return quote; }
 }

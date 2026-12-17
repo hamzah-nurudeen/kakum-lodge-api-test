@@ -3,14 +3,18 @@ package com.kakum.lodge.service;
 import com.kakum.lodge.dto.BookingEventResponse;
 import com.kakum.lodge.dto.BookingRequest;
 import com.kakum.lodge.dto.BookingResponse;
+import com.kakum.lodge.dto.NightlyPriceResponse;
 import com.kakum.lodge.exception.BadRequestException;
 import com.kakum.lodge.exception.NotFoundException;
 import com.kakum.lodge.model.Booking;
 import com.kakum.lodge.model.BookingEvent;
 import com.kakum.lodge.model.BookingEventType;
+import com.kakum.lodge.model.Cabin;
+import com.kakum.lodge.model.Quote;
 import com.kakum.lodge.repository.BookingEventRepository;
 import com.kakum.lodge.repository.BookingRepository;
 import com.kakum.lodge.repository.CabinRepository;
+import com.kakum.lodge.service.pricing.PricingPolicy;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
@@ -22,15 +26,22 @@ public class BookingService {
     private final BookingRepository bookings;
     private final CabinRepository cabins;
     private final BookingEventRepository events;
+    private final PricingPolicy pricing;
 
-    public BookingService(BookingRepository bookings, CabinRepository cabins, BookingEventRepository events) {
+    public BookingService(BookingRepository bookings, CabinRepository cabins, BookingEventRepository events,
+                          PricingPolicy pricing) {
         this.bookings = bookings;
         this.cabins = cabins;
         this.events = events;
-        // The seed bookings exist before the log does: give each a CREATED entry so every booking has a history.
-        bookings.findAll().stream()
-                .filter(b -> events.findByBookingId(b.getId()).isEmpty())
-                .forEach(b -> record(BookingEventType.CREATED, b));
+        this.pricing = pricing;
+        // The seed bookings exist before pricing and the log do: price each one, then give it a CREATED entry,
+        // so every booking has a stored price and a history.
+        for (Booking seed : bookings.findAll()) {
+            Booking priced = seed.getQuote() != null ? seed : bookings.save(seed.priced(quote(seed)));
+            if (events.findByBookingId(priced.getId()).isEmpty()) {
+                record(BookingEventType.CREATED, priced);
+            }
+        }
     }
 
     public List<BookingResponse> list(Long cabinId) {
@@ -41,18 +52,19 @@ public class BookingService {
     public BookingResponse get(Long id) { return toResponse(find(id)); }
 
     public BookingResponse create(BookingRequest r) {
-        checkRequest(r);
+        Cabin cabin = checkRequest(r);
         Booking saved = bookings.save(new Booking(null, r.cabinId(), r.checkIn(), r.checkOut(),
-                r.guests(), r.guestName(), r.phone()));
+                r.guests(), r.guestName(), r.phone()).priced(pricing.quote(cabin, r.checkIn(), r.checkOut())));
         record(BookingEventType.CREATED, saved);
         return toResponse(saved);
     }
 
     public BookingResponse update(Long id, BookingRequest r) {
         find(id);
-        checkRequest(r);
+        Cabin cabin = checkRequest(r);
+        // New dates or cabin mean a new price. The UPDATED event keeps the old price in the previous snapshot.
         Booking saved = bookings.save(new Booking(id, r.cabinId(), r.checkIn(), r.checkOut(),
-                r.guests(), r.guestName(), r.phone()));
+                r.guests(), r.guestName(), r.phone()).priced(pricing.quote(cabin, r.checkIn(), r.checkOut())));
         record(BookingEventType.UPDATED, saved);
         return toResponse(saved);
     }
@@ -77,13 +89,19 @@ public class BookingService {
         events.append(new BookingEvent(snapshot.getId(), type, Instant.now(), snapshot));
     }
 
-    private void checkRequest(BookingRequest r) {
-        if (!cabins.existsById(r.cabinId())) {
-            throw new NotFoundException("Cabin " + r.cabinId() + " not found");
-        }
+    /** Checks the request and returns its cabin, so the caller can price the stay without a second lookup. */
+    private Cabin checkRequest(BookingRequest r) {
+        Cabin cabin = cabins.findById(r.cabinId())
+                .orElseThrow(() -> new NotFoundException("Cabin " + r.cabinId() + " not found"));
         if (!r.checkOut().isAfter(r.checkIn())) {
             throw new BadRequestException("Check-out must be after check-in");
         }
+        return cabin;
+    }
+
+    private Quote quote(Booking b) {
+        Cabin cabin = cabins.findById(b.getCabinId()).orElseThrow();
+        return pricing.quote(cabin, b.getCheckIn(), b.getCheckOut());
     }
 
     /** A live booking. A cancelled one counts as not found, exactly as it did when DELETE removed it. */
@@ -94,6 +112,9 @@ public class BookingService {
 
     static BookingResponse toResponse(Booking b) {
         return new BookingResponse(b.getId(), b.getCabinId(), b.getCheckIn(), b.getCheckOut(),
-                b.getGuests(), b.getGuestName(), b.getPhone(), b.getStatus());
+                b.getGuests(), b.getGuestName(), b.getPhone(), b.getStatus(),
+                b.getQuote().nightlyPrices().stream()
+                        .map(n -> new NightlyPriceResponse(n.night(), n.price())).toList(),
+                b.getQuote().total());
     }
 }
