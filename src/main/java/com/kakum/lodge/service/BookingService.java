@@ -24,7 +24,7 @@ public class BookingService {
 
     public List<BookingResponse> list(Long cabinId) {
         List<Booking> found = cabinId == null ? bookings.findAll() : bookings.findByCabinId(cabinId);
-        return found.stream().map(BookingService::toResponse).toList();
+        return found.stream().filter(Booking::isConfirmed).map(BookingService::toResponse).toList();
     }
 
     public BookingResponse get(Long id) { return toResponse(find(id)); }
@@ -44,9 +44,9 @@ public class BookingService {
         return toResponse(saved);
     }
 
+    /** DELETE cancels: the record is kept for history, but to callers it is gone (hidden from the list, 404 on get). */
     public void delete(Long id) {
-        find(id);
-        bookings.deleteById(id);
+        bookings.save(find(id).cancelled());
     }
 
     private void checkRequest(BookingRequest r) {
@@ -58,12 +58,14 @@ public class BookingService {
         }
     }
 
+    /** A live booking. A cancelled one counts as not found, exactly as it did when DELETE removed it. */
     private Booking find(Long id) {
-        return bookings.findById(id).orElseThrow(() -> new NotFoundException("Booking " + id + " not found"));
+        return bookings.findById(id).filter(Booking::isConfirmed)
+                .orElseThrow(() -> new NotFoundException("Booking " + id + " not found"));
     }
 
     static BookingResponse toResponse(Booking b) {
         return new BookingResponse(b.getId(), b.getCabinId(), b.getCheckIn(), b.getCheckOut(),
-                b.getGuests(), b.getGuestName(), b.getPhone());
+                b.getGuests(), b.getGuestName(), b.getPhone(), b.getStatus());
     }
 }
