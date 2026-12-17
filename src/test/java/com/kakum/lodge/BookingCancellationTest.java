@@ -1,8 +1,5 @@
 package com.kakum.lodge;
 
-import com.kakum.lodge.model.Booking;
-import com.kakum.lodge.model.BookingStatus;
-import com.kakum.lodge.repository.BookingRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -11,7 +8,6 @@ import org.springframework.http.MediaType;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.web.servlet.MockMvc;
 
-import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -24,16 +20,15 @@ class BookingCancellationTest {
     @Autowired
     private MockMvc mockMvc;
 
-    @Autowired
-    private BookingRepository repository;
-
     @Test
     void cancellingKeepsTheRecord() throws Exception {
         mockMvc.perform(delete("/api/bookings/1")).andExpect(status().isNoContent());
 
-        Booking kept = repository.findById(1L).orElseThrow();
-        assertThat(kept.getStatus()).isEqualTo(BookingStatus.CANCELLED);
-        assertThat(kept.getGuestName()).isEqualTo("Efua Sarpong");
+        mockMvc.perform(get("/api/bookings/1/history"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[-1:].type").value("CANCELLED"))
+                .andExpect(jsonPath("$[-1:].booking.status").value("CANCELLED"))
+                .andExpect(jsonPath("$[-1:].booking.guestName").value("Efua Sarpong"));
     }
 
     @Test
@@ -57,7 +52,11 @@ class BookingCancellationTest {
                          "guestName":"Efua Sarpong","phone":"0246677889"}
                         """))
                 .andExpect(status().isNotFound());
-        assertThat(repository.findById(1L).orElseThrow().getStatus()).isEqualTo(BookingStatus.CANCELLED);
+
+        // Only CREATED and the one CANCELLED: the refused second cancel and update left no trace.
+        mockMvc.perform(get("/api/bookings/1/history"))
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[1].type").value("CANCELLED"));
     }
 
     @Test
