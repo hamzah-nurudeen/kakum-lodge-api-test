@@ -44,6 +44,17 @@ public class Booking {
 
     public boolean isConfirmed() { return status == BookingStatus.CONFIRMED; }
 
+    /**
+     * Whether this booking blocks a stay in the given cabin from {@code from} to {@code to}.
+     * Check-out is exclusive, so a stay may start on the day this one ends. A cancelled booking blocks nothing.
+     */
+    public boolean blocks(Long cabinId, LocalDate from, LocalDate to) {
+        return isConfirmed()
+                && this.cabinId.equals(cabinId)
+                && this.checkIn.isBefore(to)
+                && from.isBefore(this.checkOut);
+    }
+
     public Long getId() { return id; }
     public Long getCabinId() { return cabinId; }
     public LocalDate getCheckIn() { return checkIn; }

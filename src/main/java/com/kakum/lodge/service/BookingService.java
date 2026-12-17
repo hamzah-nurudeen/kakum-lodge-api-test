@@ -3,8 +3,10 @@ package com.kakum.lodge.service;
 import com.kakum.lodge.dto.BookingEventResponse;
 import com.kakum.lodge.dto.BookingRequest;
 import com.kakum.lodge.dto.BookingResponse;
+import com.kakum.lodge.dto.DateRange;
 import com.kakum.lodge.dto.NightlyPriceResponse;
 import com.kakum.lodge.exception.BadRequestException;
+import com.kakum.lodge.exception.ConflictException;
 import com.kakum.lodge.exception.NotFoundException;
 import com.kakum.lodge.model.Booking;
 import com.kakum.lodge.model.BookingEvent;
@@ -18,7 +20,10 @@ import com.kakum.lodge.service.pricing.PricingPolicy;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Supplier;
 
 @Service
 public class BookingService {
@@ -27,6 +32,7 @@ public class BookingService {
     private final CabinRepository cabins;
     private final BookingEventRepository events;
     private final PricingPolicy pricing;
+    private final ReentrantLock writeLock = new ReentrantLock();
 
     public BookingService(BookingRepository bookings, CabinRepository cabins, BookingEventRepository events,
                           PricingPolicy pricing) {
@@ -52,27 +58,64 @@ public class BookingService {
     public BookingResponse get(Long id) { return toResponse(find(id)); }
 
     public BookingResponse create(BookingRequest r) {
-        Cabin cabin = checkRequest(r);
-        Booking saved = bookings.save(new Booking(null, r.cabinId(), r.checkIn(), r.checkOut(),
-                r.guests(), r.guestName(), r.phone()).priced(pricing.quote(cabin, r.checkIn(), r.checkOut())));
-        record(BookingEventType.CREATED, saved);
-        return toResponse(saved);
+        return underWriteLock(() -> {
+            Cabin cabin = checkRequest(r);
+            checkNoOverlap(r.cabinId(), r.checkIn(), r.checkOut(), null);
+            Booking saved = bookings.save(new Booking(null, r.cabinId(), r.checkIn(), r.checkOut(),
+                    r.guests(), r.guestName(), r.phone()).priced(pricing.quote(cabin, r.checkIn(), r.checkOut())));
+            record(BookingEventType.CREATED, saved);
+            return toResponse(saved);
+        });
     }
 
     public BookingResponse update(Long id, BookingRequest r) {
-        find(id);
-        Cabin cabin = checkRequest(r);
-        // New dates or cabin mean a new price. The UPDATED event keeps the old price in the previous snapshot.
-        Booking saved = bookings.save(new Booking(id, r.cabinId(), r.checkIn(), r.checkOut(),
-                r.guests(), r.guestName(), r.phone()).priced(pricing.quote(cabin, r.checkIn(), r.checkOut())));
-        record(BookingEventType.UPDATED, saved);
-        return toResponse(saved);
+        return underWriteLock(() -> {
+            find(id);
+            Cabin cabin = checkRequest(r);
+            checkNoOverlap(r.cabinId(), r.checkIn(), r.checkOut(), id);
+            // New dates or cabin mean a new price. The UPDATED event keeps the old price in the previous snapshot.
+            Booking saved = bookings.save(new Booking(id, r.cabinId(), r.checkIn(), r.checkOut(),
+                    r.guests(), r.guestName(), r.phone()).priced(pricing.quote(cabin, r.checkIn(), r.checkOut())));
+            record(BookingEventType.UPDATED, saved);
+            return toResponse(saved);
+        });
     }
 
     /** DELETE cancels: the record is kept for history, but to callers it is gone (hidden from the list, 404 on get). */
     public void delete(Long id) {
-        Booking cancelled = bookings.save(find(id).cancelled());
-        record(BookingEventType.CANCELLED, cancelled);
+        underWriteLock(() -> {
+            Booking cancelled = bookings.save(find(id).cancelled());
+            record(BookingEventType.CANCELLED, cancelled);
+            return null;
+        });
+    }
+
+    /**
+     * Every write runs under one lock, so "check for a clash, then save, then record the event" happens as one step.
+     * Without it, two guests could both pass the overlap check for the same nights before either had saved.
+     */
+    private <T> T underWriteLock(Supplier<T> write) {
+        writeLock.lock();
+        try {
+            return write.get();
+        } finally {
+            writeLock.unlock();
+        }
+    }
+
+    /**
+     * 409 if a confirmed booking for this cabin overlaps the dates. {@code ignoreId} is the booking being changed,
+     * so moving a stay within its own dates doesn't clash with itself. The error lists dates only, never who holds them.
+     */
+    private void checkNoOverlap(Long cabinId, LocalDate checkIn, LocalDate checkOut, Long ignoreId) {
+        List<DateRange> clashes = bookings.findByCabinId(cabinId).stream()
+                .filter(b -> !b.getId().equals(ignoreId))
+                .filter(b -> b.blocks(cabinId, checkIn, checkOut))
+                .map(b -> new DateRange(b.getCheckIn(), b.getCheckOut()))
+                .toList();
+        if (!clashes.isEmpty()) {
+            throw new ConflictException("Cabin " + cabinId + " is already booked for some of those dates", clashes);
+        }
     }
 
     /** Every event for a booking, oldest first, including after it was cancelled. 404 only if it never existed. */
