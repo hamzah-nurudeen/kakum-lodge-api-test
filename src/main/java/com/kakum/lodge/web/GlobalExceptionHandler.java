@@ -1,6 +1,9 @@
 package com.kakum.lodge.web;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.kakum.lodge.dto.DateRange;
 import com.kakum.lodge.exception.BadRequestException;
+import com.kakum.lodge.exception.ConflictException;
 import com.kakum.lodge.exception.NotFoundException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -10,12 +13,18 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
-    public record ApiError(Instant timestamp, int status, String error, String message, Map<String, String> fields) {}
+    /**
+     * The error body for every 4xx. {@code conflicts} appears only on a 409 for overlapping dates;
+     * it is left out of the JSON otherwise, so existing error responses keep their exact shape.
+     */
+    public record ApiError(Instant timestamp, int status, String error, String message, Map<String, String> fields,
+                           @JsonInclude(JsonInclude.Include.NON_EMPTY) List<DateRange> conflicts) {}
 
     @ExceptionHandler(NotFoundException.class)
     public ResponseEntity<ApiError> notFound(NotFoundException ex) {
@@ -27,6 +36,11 @@ public class GlobalExceptionHandler {
         return build(HttpStatus.BAD_REQUEST, ex.getMessage(), Map.of());
     }
 
+    @ExceptionHandler(ConflictException.class)
+    public ResponseEntity<ApiError> conflict(ConflictException ex) {
+        return build(HttpStatus.CONFLICT, ex.getMessage(), Map.of(), ex.getConflicts());
+    }
+
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ApiError> invalid(MethodArgumentNotValidException ex) {
         Map<String, String> fields = new LinkedHashMap<>();
@@ -35,7 +49,12 @@ public class GlobalExceptionHandler {
     }
 
     private ResponseEntity<ApiError> build(HttpStatus status, String message, Map<String, String> fields) {
+        return build(status, message, fields, List.of());
+    }
+
+    private ResponseEntity<ApiError> build(HttpStatus status, String message, Map<String, String> fields,
+                                           List<DateRange> conflicts) {
         return ResponseEntity.status(status)
-                .body(new ApiError(Instant.now(), status.value(), status.getReasonPhrase(), message, fields));
+                .body(new ApiError(Instant.now(), status.value(), status.getReasonPhrase(), message, fields, conflicts));
     }
 }
