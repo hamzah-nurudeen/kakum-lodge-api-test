@@ -1,11 +1,13 @@
 package com.kakum.lodge.service;
 
+import com.kakum.lodge.dto.AvailabilityResponse;
 import com.kakum.lodge.dto.BookCabinRequest;
 import com.kakum.lodge.dto.BookingEventResponse;
 import com.kakum.lodge.dto.BookingRequest;
 import com.kakum.lodge.dto.BookingResponse;
 import com.kakum.lodge.dto.DateRange;
 import com.kakum.lodge.dto.NightlyPriceResponse;
+import com.kakum.lodge.dto.QuoteResponse;
 import com.kakum.lodge.exception.BadRequestException;
 import com.kakum.lodge.exception.ConflictException;
 import com.kakum.lodge.exception.NotFoundException;
@@ -24,6 +26,8 @@ import org.springframework.stereotype.Service;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
+import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
@@ -36,6 +40,9 @@ public class BookingService {
     private final BookingEventRepository events;
     private final PricingPolicy pricing;
     private final IdempotencyStore idempotency;
+    /** The longest period availability answers for, so one request can't ask for a price row for every night of a century. */
+    static final int MAX_AVAILABILITY_NIGHTS = 365;
+
     private final ReentrantLock writeLock = new ReentrantLock();
 
     public BookingService(BookingRepository bookings, CabinRepository cabins, BookingEventRepository events,
@@ -165,14 +172,37 @@ public class BookingService {
      * so moving a stay within its own dates doesn't clash with itself. The error lists dates only, never who holds them.
      */
     private void checkNoOverlap(Long cabinId, LocalDate checkIn, LocalDate checkOut, Long ignoreId) {
-        List<DateRange> clashes = bookings.findByCabinId(cabinId).stream()
-                .filter(b -> !b.getId().equals(ignoreId))
-                .filter(b -> b.blocks(cabinId, checkIn, checkOut))
-                .map(b -> new DateRange(b.getCheckIn(), b.getCheckOut()))
-                .toList();
+        List<DateRange> clashes = bookedRanges(cabinId, checkIn, checkOut, ignoreId);
         if (!clashes.isEmpty()) {
             throw new ConflictException("Cabin " + cabinId + " is already booked for some of those dates", clashes);
         }
+    }
+
+    /** The confirmed stays in this cabin that overlap {@code [checkIn, checkOut)}, earliest first, as dates only. */
+    private List<DateRange> bookedRanges(Long cabinId, LocalDate checkIn, LocalDate checkOut, Long ignoreId) {
+        return bookings.findByCabinId(cabinId).stream()
+                .filter(b -> !b.getId().equals(ignoreId))
+                .filter(b -> b.blocks(cabinId, checkIn, checkOut))
+                .sorted(Comparator.comparing(Booking::getCheckIn))
+                .map(b -> new DateRange(b.getCheckIn(), b.getCheckOut()))
+                .toList();
+    }
+
+    /**
+     * Is the cabin free for {@code [from, to)}, what's already booked in that period, and what would it cost.
+     * Uses the same overlap rule and pricing policy as booking, so "available" here means a booking would succeed.
+     */
+    public AvailabilityResponse availability(Long cabinId, LocalDate from, LocalDate to) {
+        Cabin cabin = cabins.findById(cabinId)
+                .orElseThrow(() -> new NotFoundException("Cabin " + cabinId + " not found"));
+        if (!to.isAfter(from)) {
+            throw new BadRequestException("'to' must be after 'from'");
+        }
+        if (ChronoUnit.DAYS.between(from, to) > MAX_AVAILABILITY_NIGHTS) {
+            throw new BadRequestException("Ask about at most " + MAX_AVAILABILITY_NIGHTS + " nights at a time");
+        }
+        List<DateRange> booked = bookedRanges(cabinId, from, to, null);
+        return new AvailabilityResponse(booked.isEmpty(), booked, toResponse(pricing.quote(cabin, from, to)));
     }
 
     /** Every event for a booking, oldest first, including after it was cancelled. 404 only if it never existed. */
@@ -211,10 +241,15 @@ public class BookingService {
     }
 
     static BookingResponse toResponse(Booking b) {
+        QuoteResponse price = toResponse(b.getQuote());
         return new BookingResponse(b.getId(), b.getCabinId(), b.getCheckIn(), b.getCheckOut(),
                 b.getGuests(), b.getGuestName(), b.getPhone(), b.getStatus(),
-                b.getQuote().nightlyPrices().stream()
-                        .map(n -> new NightlyPriceResponse(n.night(), n.price())).toList(),
-                b.getQuote().total());
+                price.nightlyPrices(), price.totalPrice());
+    }
+
+    private static QuoteResponse toResponse(Quote q) {
+        return new QuoteResponse(
+                q.nightlyPrices().stream().map(n -> new NightlyPriceResponse(n.night(), n.price())).toList(),
+                q.total());
     }
 }
