@@ -19,6 +19,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.startsWith;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -143,6 +144,17 @@ class BookCabinTest {
     }
 
     @Test
+    void anUnreadableBodyIs400WithTheUsualErrorBody() throws Exception {
+        book(3, KEY, """
+                {"checkIn":"next-week","checkOut":"2027-01-11","guests":4,"guestName":"A","phone":"1"}
+                """)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.message").value(startsWith("The request body must be")));
+        book(3, KEY, "{not json").andExpect(status().isBadRequest()).andExpect(jsonPath("$.status").value(400));
+    }
+
+    @Test
     void checkOutMustBeAfterCheckIn() throws Exception {
         book(3, KEY, body(CHECK_IN, CHECK_IN, 4))
                 .andExpect(status().isBadRequest())
@@ -217,7 +229,7 @@ class BookCabinTest {
 
         // Each retry either got the booking (made or replayed) or was told the first attempt is still running.
         assertThat(responses).allSatisfy(r -> assertThat(r.getStatus()).isIn(201, 409));
-        // A 409 here must be "still in progress", never a date clash: a retry must not be mistaken for a double-booking.
+        // A 409 here must be "still in progress", never a date clash: a retry is not a double-booking.
         assertThat(responses).filteredOn(r -> r.getStatus() == 409)
                 .allSatisfy(r -> assertThat(r.getContentAsString()).contains("still in progress")
                         .doesNotContain("conflicts"));

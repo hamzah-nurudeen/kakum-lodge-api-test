@@ -8,6 +8,7 @@ import com.kakum.lodge.exception.NotFoundException;
 import com.kakum.lodge.exception.UnprocessableException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -15,6 +16,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -65,8 +67,19 @@ public class GlobalExceptionHandler {
     /** A path or query value of the wrong type, e.g. {@code from=next-week} where a date is expected. */
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)
     public ResponseEntity<ApiError> wrongType(MethodArgumentTypeMismatchException ex) {
-        String expected = ex.getRequiredType() == null ? "a different type" : ex.getRequiredType().getSimpleName();
-        return build(HttpStatus.BAD_REQUEST, "Invalid request", Map.of(ex.getName(), "must be a valid " + expected));
+        String problem = ex.getRequiredType() == LocalDate.class ? "must be a date (YYYY-MM-DD)" : "has the wrong type";
+        return build(HttpStatus.BAD_REQUEST, "Invalid request", Map.of(ex.getName(), problem));
+    }
+
+    /**
+     * A body that isn't valid JSON, or a value Jackson can't read, such as {@code "checkIn":"next-week"}. Without
+     * this the client got a 400 with an empty body; the parser's own message is not passed on, as it names Java types.
+     */
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ApiError> unreadable(HttpMessageNotReadableException ex) {
+        return build(HttpStatus.BAD_REQUEST,
+                "The request body must be valid JSON, with dates as YYYY-MM-DD and numbers where numbers are expected",
+                Map.of());
     }
 
     private ResponseEntity<ApiError> build(HttpStatus status, String message, Map<String, String> fields) {
@@ -75,7 +88,8 @@ public class GlobalExceptionHandler {
 
     private ResponseEntity<ApiError> build(HttpStatus status, String message, Map<String, String> fields,
                                            List<DateRange> conflicts) {
-        return ResponseEntity.status(status)
-                .body(new ApiError(Instant.now(), status.value(), status.getReasonPhrase(), message, fields, conflicts));
+        ApiError body = new ApiError(Instant.now(), status.value(), status.getReasonPhrase(),
+                message, fields, conflicts);
+        return ResponseEntity.status(status).body(body);
     }
 }

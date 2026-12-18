@@ -22,6 +22,8 @@ import com.kakum.lodge.repository.BookingRepository;
 import com.kakum.lodge.repository.CabinRepository;
 import com.kakum.lodge.service.idempotency.IdempotencyStore;
 import com.kakum.lodge.service.pricing.PricingPolicy;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
@@ -32,8 +34,14 @@ import java.util.List;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 
+/**
+ * Bookings: create, change, cancel, history and availability. Logs every write and every refusal by booking id,
+ * cabin and dates only; guest names and phone numbers never reach the logs.
+ */
 @Service
 public class BookingService {
+
+    private static final Logger log = LoggerFactory.getLogger(BookingService.class);
 
     /** The longest period availability answers for, so one request can't ask for a price for every night for years. */
     static final int MAX_AVAILABILITY_NIGHTS = 365;
@@ -84,16 +92,26 @@ public class BookingService {
      */
     public Booked book(Long cabinId, String key, BookCabinRequest body) {
         if (key == null || key.isBlank()) {
+            // Many of these in a row point to a client retrying without a key, the case idempotency can't protect.
+            log.debug("Refused a booking for cabin {}: no Idempotency-Key", cabinId);
             throw new BadRequestException("The Idempotency-Key header is required");
         }
         BookingRequest request = body.forCabin(cabinId);
         IdempotencyStore.Claim claim = idempotency.claim(key, fingerprint(request));
         switch (claim.outcome()) {
-            case REPLAY -> { return new Booked(toResponse(claim.original()), true); }
-            case IN_PROGRESS -> throw new ConflictException(
-                    "A request with this Idempotency-Key is still in progress; retry shortly");
-            case MISMATCH -> throw new UnprocessableException(
-                    "This Idempotency-Key was already used for a different booking request");
+            case REPLAY -> {
+                log.info("Replayed booking {} for a retried request", claim.original().getId());
+                return new Booked(toResponse(claim.original()), true);
+            }
+            case IN_PROGRESS -> {
+                log.info("Told a retry for cabin {} to wait: its first attempt is still running", cabinId);
+                throw new ConflictException("A request with this Idempotency-Key is still in progress; retry shortly");
+            }
+            case MISMATCH -> {
+                log.warn("Refused a booking for cabin {}: Idempotency-Key reused for a different request", cabinId);
+                throw new UnprocessableException(
+                        "This Idempotency-Key was already used for a different booking request");
+            }
             case CLAIMED -> { }
         }
         boolean booked = false;
@@ -101,6 +119,8 @@ public class BookingService {
             Booking created = underWriteLock(() -> {
                 Cabin cabin = checkRequest(request);
                 if (request.guests() > cabin.getSleeps()) {
+                    log.info("Refused a booking for cabin {}: {} guests, sleeps {}",
+                            cabinId, request.guests(), cabin.getSleeps());
                     throw new BadRequestException(
                             "Cabin " + cabinId + " sleeps " + cabin.getSleeps() + ", not " + request.guests());
                 }
@@ -122,6 +142,8 @@ public class BookingService {
         checkNoOverlap(request.cabinId(), request.checkIn(), request.checkOut(), null);
         Booking saved = bookings.save(pricedBooking(null, request, cabin));
         record(BookingEventType.CREATED, saved);
+        log.info("Created booking {}: cabin {}, {} to {}", saved.getId(), saved.getCabinId(),
+                saved.getCheckIn(), saved.getCheckOut());
         return saved;
     }
 
@@ -155,6 +177,8 @@ public class BookingService {
             // New dates or cabin mean a new price. The UPDATED event keeps the old price in the previous snapshot.
             Booking saved = bookings.save(pricedBooking(id, request, cabin));
             record(BookingEventType.UPDATED, saved);
+            log.info("Updated booking {}: cabin {}, {} to {}", id, saved.getCabinId(),
+                    saved.getCheckIn(), saved.getCheckOut());
             return toResponse(saved);
         });
     }
@@ -164,6 +188,7 @@ public class BookingService {
         underWriteLock(() -> {
             Booking cancelled = bookings.save(find(id).cancelled());
             record(BookingEventType.CANCELLED, cancelled);
+            log.info("Cancelled booking {}", id);
             return null;
         });
     }
@@ -189,6 +214,8 @@ public class BookingService {
     private void checkNoOverlap(Long cabinId, LocalDate checkIn, LocalDate checkOut, Long ignoreId) {
         List<DateRange> clashes = bookedRanges(cabinId, checkIn, checkOut, ignoreId);
         if (!clashes.isEmpty()) {
+            log.info("Refused cabin {} for {} to {}: overlaps {} confirmed booking(s)",
+                    cabinId, checkIn, checkOut, clashes.size());
             throw new ConflictException("Cabin " + cabinId + " is already booked for some of those dates", clashes);
         }
     }

@@ -133,6 +133,6 @@ class CabinAvailabilityTest {
                 .andExpect(jsonPath("$.fields.to").value("is required"));
         availability(2, "next-week", "2027-01-11")
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.fields.from").value("must be a valid LocalDate"));
+                .andExpect(jsonPath("$.fields.from").value("must be a date (YYYY-MM-DD)"));
     }
 }
