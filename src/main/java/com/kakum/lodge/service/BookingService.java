@@ -1,69 +1,255 @@
 package com.kakum.lodge.service;
 
+import com.kakum.lodge.dto.AvailabilityResponse;
+import com.kakum.lodge.dto.BookCabinRequest;
+import com.kakum.lodge.dto.BookingEventResponse;
 import com.kakum.lodge.dto.BookingRequest;
 import com.kakum.lodge.dto.BookingResponse;
+import com.kakum.lodge.dto.DateRange;
+import com.kakum.lodge.dto.NightlyPriceResponse;
+import com.kakum.lodge.dto.QuoteResponse;
 import com.kakum.lodge.exception.BadRequestException;
+import com.kakum.lodge.exception.ConflictException;
 import com.kakum.lodge.exception.NotFoundException;
+import com.kakum.lodge.exception.UnprocessableException;
 import com.kakum.lodge.model.Booking;
+import com.kakum.lodge.model.BookingEvent;
+import com.kakum.lodge.model.BookingEventType;
+import com.kakum.lodge.model.Cabin;
+import com.kakum.lodge.model.Quote;
+import com.kakum.lodge.repository.BookingEventRepository;
 import com.kakum.lodge.repository.BookingRepository;
 import com.kakum.lodge.repository.CabinRepository;
+import com.kakum.lodge.service.idempotency.IdempotencyStore;
+import com.kakum.lodge.service.pricing.PricingPolicy;
 import org.springframework.stereotype.Service;
 
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
+import java.util.Comparator;
 import java.util.List;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Supplier;
 
 @Service
 public class BookingService {
 
     private final BookingRepository bookings;
     private final CabinRepository cabins;
+    private final BookingEventRepository events;
+    private final PricingPolicy pricing;
+    private final IdempotencyStore idempotency;
+    /** The longest period availability answers for, so one request can't ask for a price row for every night of a century. */
+    static final int MAX_AVAILABILITY_NIGHTS = 365;
 
-    public BookingService(BookingRepository bookings, CabinRepository cabins) {
+    private final ReentrantLock writeLock = new ReentrantLock();
+
+    public BookingService(BookingRepository bookings, CabinRepository cabins, BookingEventRepository events,
+                          PricingPolicy pricing, IdempotencyStore idempotency) {
         this.bookings = bookings;
         this.cabins = cabins;
+        this.events = events;
+        this.pricing = pricing;
+        this.idempotency = idempotency;
+        // The seed bookings exist before pricing and the log do: price each one, then give it a CREATED entry,
+        // so every booking has a stored price and a history.
+        for (Booking seed : bookings.findAll()) {
+            Booking priced = seed.getQuote() != null ? seed : bookings.save(seed.priced(quote(seed)));
+            if (events.findByBookingId(priced.getId()).isEmpty()) {
+                record(BookingEventType.CREATED, priced);
+            }
+        }
     }
 
     public List<BookingResponse> list(Long cabinId) {
         List<Booking> found = cabinId == null ? bookings.findAll() : bookings.findByCabinId(cabinId);
-        return found.stream().map(BookingService::toResponse).toList();
+        return found.stream().filter(Booking::isConfirmed).map(BookingService::toResponse).toList();
     }
 
     public BookingResponse get(Long id) { return toResponse(find(id)); }
 
     public BookingResponse create(BookingRequest r) {
-        checkRequest(r);
+        return underWriteLock(() -> createChecked(r, checkRequest(r)));
+    }
+
+    /** A booking from the new endpoint, and whether it is a retry being given the original answer. */
+    public record Booked(BookingResponse booking, boolean replayed) {}
+
+    /**
+     * Books a cabin once per Idempotency-Key. A retry of a booking already made gets the original response back and
+     * creates nothing; the same key on a different request is refused (422); a retry that overtakes the first
+     * attempt is told to wait (409). If the attempt is refused, the key is released, so a later retry is judged afresh.
+     */
+    public Booked book(Long cabinId, String key, BookCabinRequest body) {
+        BookingRequest r = body.forCabin(cabinId);
+        IdempotencyStore.Claim claim = idempotency.claim(key, fingerprint(r));
+        switch (claim.outcome()) {
+            case REPLAY -> { return new Booked(claim.original(), true); }
+            case IN_PROGRESS -> throw new ConflictException(
+                    "A request with this Idempotency-Key is still in progress; retry shortly");
+            case MISMATCH -> throw new UnprocessableException(
+                    "This Idempotency-Key was already used for a different booking request");
+            case CLAIMED -> { }
+        }
+        BookingResponse created;
+        try {
+            created = underWriteLock(() -> {
+                Cabin cabin = checkRequest(r);
+                if (r.guests() > cabin.getSleeps()) {
+                    throw new BadRequestException(
+                            "Cabin " + cabinId + " sleeps " + cabin.getSleeps() + ", not " + r.guests());
+                }
+                return createChecked(r, cabin);
+            });
+        } catch (RuntimeException refused) {
+            idempotency.release(key);
+            throw refused;
+        }
+        idempotency.complete(key, created);
+        return new Booked(created, false);
+    }
+
+    /** Overlap check, then save, price and CREATED event. The caller holds the write lock and has checked the request. */
+    private BookingResponse createChecked(BookingRequest r, Cabin cabin) {
+        checkNoOverlap(r.cabinId(), r.checkIn(), r.checkOut(), null);
         Booking saved = bookings.save(new Booking(null, r.cabinId(), r.checkIn(), r.checkOut(),
-                r.guests(), r.guestName(), r.phone()));
+                r.guests(), r.guestName(), r.phone()).priced(pricing.quote(cabin, r.checkIn(), r.checkOut())));
+        record(BookingEventType.CREATED, saved);
         return toResponse(saved);
+    }
+
+    /**
+     * Identifies the request a key was first used for: cabin plus every body field. Each part is length-prefixed,
+     * so no guest name, however odd, can make two different requests look the same.
+     */
+    private static String fingerprint(BookingRequest r) {
+        StringBuilder fp = new StringBuilder();
+        for (Object part : List.of(r.cabinId(), r.checkIn(), r.checkOut(), r.guests(), r.guestName(), r.phone())) {
+            String text = String.valueOf(part);
+            fp.append(text.length()).append(':').append(text).append(';');
+        }
+        return fp.toString();
     }
 
     public BookingResponse update(Long id, BookingRequest r) {
-        find(id);
-        checkRequest(r);
-        Booking saved = bookings.save(new Booking(id, r.cabinId(), r.checkIn(), r.checkOut(),
-                r.guests(), r.guestName(), r.phone()));
-        return toResponse(saved);
+        return underWriteLock(() -> {
+            find(id);
+            Cabin cabin = checkRequest(r);
+            checkNoOverlap(r.cabinId(), r.checkIn(), r.checkOut(), id);
+            // New dates or cabin mean a new price. The UPDATED event keeps the old price in the previous snapshot.
+            Booking saved = bookings.save(new Booking(id, r.cabinId(), r.checkIn(), r.checkOut(),
+                    r.guests(), r.guestName(), r.phone()).priced(pricing.quote(cabin, r.checkIn(), r.checkOut())));
+            record(BookingEventType.UPDATED, saved);
+            return toResponse(saved);
+        });
     }
 
+    /** DELETE cancels: the record is kept for history, but to callers it is gone (hidden from the list, 404 on get). */
     public void delete(Long id) {
-        find(id);
-        bookings.deleteById(id);
+        underWriteLock(() -> {
+            Booking cancelled = bookings.save(find(id).cancelled());
+            record(BookingEventType.CANCELLED, cancelled);
+            return null;
+        });
     }
 
-    private void checkRequest(BookingRequest r) {
-        if (!cabins.existsById(r.cabinId())) {
-            throw new NotFoundException("Cabin " + r.cabinId() + " not found");
+    /**
+     * Every write runs under one lock, so "check for a clash, then save, then record the event" happens as one step.
+     * Without it, two guests could both pass the overlap check for the same nights before either had saved.
+     */
+    private <T> T underWriteLock(Supplier<T> write) {
+        writeLock.lock();
+        try {
+            return write.get();
+        } finally {
+            writeLock.unlock();
         }
+    }
+
+    /**
+     * 409 if a confirmed booking for this cabin overlaps the dates. {@code ignoreId} is the booking being changed,
+     * so moving a stay within its own dates doesn't clash with itself. The error lists dates only, never who holds them.
+     */
+    private void checkNoOverlap(Long cabinId, LocalDate checkIn, LocalDate checkOut, Long ignoreId) {
+        List<DateRange> clashes = bookedRanges(cabinId, checkIn, checkOut, ignoreId);
+        if (!clashes.isEmpty()) {
+            throw new ConflictException("Cabin " + cabinId + " is already booked for some of those dates", clashes);
+        }
+    }
+
+    /** The confirmed stays in this cabin that overlap {@code [checkIn, checkOut)}, earliest first, as dates only. */
+    private List<DateRange> bookedRanges(Long cabinId, LocalDate checkIn, LocalDate checkOut, Long ignoreId) {
+        return bookings.findByCabinId(cabinId).stream()
+                .filter(b -> !b.getId().equals(ignoreId))
+                .filter(b -> b.blocks(cabinId, checkIn, checkOut))
+                .sorted(Comparator.comparing(Booking::getCheckIn))
+                .map(b -> new DateRange(b.getCheckIn(), b.getCheckOut()))
+                .toList();
+    }
+
+    /**
+     * Is the cabin free for {@code [from, to)}, what's already booked in that period, and what would it cost.
+     * Uses the same overlap rule and pricing policy as booking, so "available" here means a booking would succeed.
+     */
+    public AvailabilityResponse availability(Long cabinId, LocalDate from, LocalDate to) {
+        Cabin cabin = cabins.findById(cabinId)
+                .orElseThrow(() -> new NotFoundException("Cabin " + cabinId + " not found"));
+        if (!to.isAfter(from)) {
+            throw new BadRequestException("'to' must be after 'from'");
+        }
+        if (ChronoUnit.DAYS.between(from, to) > MAX_AVAILABILITY_NIGHTS) {
+            throw new BadRequestException("Ask about at most " + MAX_AVAILABILITY_NIGHTS + " nights at a time");
+        }
+        List<DateRange> booked = bookedRanges(cabinId, from, to, null);
+        return new AvailabilityResponse(booked.isEmpty(), booked, toResponse(pricing.quote(cabin, from, to)));
+    }
+
+    /** Every event for a booking, oldest first, including after it was cancelled. 404 only if it never existed. */
+    public List<BookingEventResponse> history(Long id) {
+        if (bookings.findById(id).isEmpty()) {
+            throw new NotFoundException("Booking " + id + " not found");
+        }
+        return events.findByBookingId(id).stream()
+                .map(e -> new BookingEventResponse(e.getType(), e.getAt(), toResponse(e.getSnapshot())))
+                .toList();
+    }
+
+    private void record(BookingEventType type, Booking snapshot) {
+        events.append(new BookingEvent(snapshot.getId(), type, Instant.now(), snapshot));
+    }
+
+    /** Checks the request and returns its cabin, so the caller can price the stay without a second lookup. */
+    private Cabin checkRequest(BookingRequest r) {
+        Cabin cabin = cabins.findById(r.cabinId())
+                .orElseThrow(() -> new NotFoundException("Cabin " + r.cabinId() + " not found"));
         if (!r.checkOut().isAfter(r.checkIn())) {
             throw new BadRequestException("Check-out must be after check-in");
         }
+        return cabin;
     }
 
+    private Quote quote(Booking b) {
+        Cabin cabin = cabins.findById(b.getCabinId()).orElseThrow();
+        return pricing.quote(cabin, b.getCheckIn(), b.getCheckOut());
+    }
+
+    /** A live booking. A cancelled one counts as not found, exactly as it did when DELETE removed it. */
     private Booking find(Long id) {
-        return bookings.findById(id).orElseThrow(() -> new NotFoundException("Booking " + id + " not found"));
+        return bookings.findById(id).filter(Booking::isConfirmed)
+                .orElseThrow(() -> new NotFoundException("Booking " + id + " not found"));
     }
 
     static BookingResponse toResponse(Booking b) {
+        QuoteResponse price = toResponse(b.getQuote());
         return new BookingResponse(b.getId(), b.getCabinId(), b.getCheckIn(), b.getCheckOut(),
-                b.getGuests(), b.getGuestName(), b.getPhone());
+                b.getGuests(), b.getGuestName(), b.getPhone(), b.getStatus(),
+                price.nightlyPrices(), price.totalPrice());
+    }
+
+    private static QuoteResponse toResponse(Quote q) {
+        return new QuoteResponse(
+                q.nightlyPrices().stream().map(n -> new NightlyPriceResponse(n.night(), n.price())).toList(),
+                q.total());
     }
 }
