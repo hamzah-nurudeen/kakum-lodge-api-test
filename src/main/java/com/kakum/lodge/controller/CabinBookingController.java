@@ -7,11 +7,10 @@ import com.kakum.lodge.service.BookingService;
 import com.kakum.lodge.service.BookingService.Booked;
 import jakarta.validation.Valid;
 import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.format.annotation.DateTimeFormat.ISO;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
-import java.net.URI;
 import java.time.LocalDate;
 
 /**
@@ -30,8 +29,8 @@ public class CabinBookingController {
 
     @GetMapping("/availability")
     public AvailabilityResponse availability(@PathVariable Long cabinId,
-                                             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
-                                             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+                                             @RequestParam @DateTimeFormat(iso = ISO.DATE) LocalDate from,
+                                             @RequestParam @DateTimeFormat(iso = ISO.DATE) LocalDate to) {
         return service.availability(cabinId, from, to);
     }
 
@@ -42,9 +41,7 @@ public class CabinBookingController {
         // Optional here on purpose: the service enforces the key, so a missing one is a normal ApiError 400.
         Booked booked = service.book(cabinId, key, request);
         // The booking's one canonical address, so the existing GET, PUT and DELETE work on it.
-        URI location = ServletUriComponentsBuilder.fromCurrentContextPath()
-                .path("/api/bookings/{id}").buildAndExpand(booked.booking().id()).toUri();
-        ResponseEntity.BodyBuilder created = ResponseEntity.created(location);
+        ResponseEntity.BodyBuilder created = ResponseEntity.created(ResourceLocations.booking(booked.booking().id()));
         if (booked.replayed()) {
             created.header(REPLAYED, "true");
         }

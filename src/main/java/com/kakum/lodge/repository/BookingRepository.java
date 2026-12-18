@@ -26,6 +26,10 @@ public class BookingRepository {
         return store.values().stream().sorted(Comparator.comparing(Booking::getId)).toList();
     }
 
+    /**
+     * Scans every booking and keeps this cabin's: fine for a few dozen bookings in memory. A database version should
+     * query by cabin (with an index on cabin_id) rather than inherit this full scan.
+     */
     public List<Booking> findByCabinId(Long cabinId) {
         return findAll().stream().filter(b -> b.getCabinId().equals(cabinId)).toList();
     }
