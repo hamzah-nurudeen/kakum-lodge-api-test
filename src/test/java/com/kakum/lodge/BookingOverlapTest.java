@@ -12,6 +12,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -39,6 +40,11 @@ class BookingOverlapTest {
     @Autowired
     private BookingService service;
 
+    private ResultActions bookCabin2(String checkIn, String checkOut) throws Exception {
+        return mockMvc.perform(post("/api/bookings").contentType(MediaType.APPLICATION_JSON)
+                .content(cabin2(checkIn, checkOut)));
+    }
+
     private static String cabin2(String checkIn, String checkOut) {
         return """
                 {"cabinId":2,"checkIn":"%s","checkOut":"%s","guests":2,
@@ -52,8 +58,7 @@ class BookingOverlapTest {
             "starts the day booking 1 ends,  2026-12-23, 2026-12-26",
     })
     void backToBackStaysAreAllowed(String why, String checkIn, String checkOut) throws Exception {
-        mockMvc.perform(post("/api/bookings").contentType(MediaType.APPLICATION_JSON).content(cabin2(checkIn, checkOut)))
-                .andExpect(status().isCreated());
+        bookCabin2(checkIn, checkOut).andExpect(status().isCreated());
     }
 
     @ParameterizedTest(name = "{0}: {1} to {2}")
@@ -65,7 +70,7 @@ class BookingOverlapTest {
             "sits within it,             2026-12-21, 2026-12-22",
     })
     void overlappingStaysAreRefused(String why, String checkIn, String checkOut) throws Exception {
-        mockMvc.perform(post("/api/bookings").contentType(MediaType.APPLICATION_JSON).content(cabin2(checkIn, checkOut)))
+        bookCabin2(checkIn, checkOut)
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.conflicts.length()").value(1))
                 .andExpect(jsonPath("$.conflicts[0].checkIn").value("2026-12-20"))
@@ -149,10 +154,15 @@ class BookingOverlapTest {
         startTogether.countDown();
 
         int booked = 0;
-        for (Future<Boolean> attempt : attempts) {
-            if (attempt.get()) booked++;
+        try {
+            for (Future<Boolean> attempt : attempts) {
+                if (attempt.get()) {
+                    booked++;
+                }
+            }
+        } finally {
+            pool.shutdownNow();
         }
-        pool.shutdown();
 
         assertThat(booked).isEqualTo(1);
         assertThat(service.list(3L)).hasSize(1);

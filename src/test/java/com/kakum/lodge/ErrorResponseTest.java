@@ -18,7 +18,10 @@ import java.util.List;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-// The shape of error bodies, through the real exception handler and JSON setup.
+// The shape of error bodies, through the real exception handler and JSON setup. A stub controller throws each error
+// so its body can be checked in isolation. The real flows that produce them are tested end to end elsewhere:
+// overlapping dates (409) in BookingOverlapTest and BookCabinTest; a retry replayed with one booking made, and a
+// key reused for a different request (422), in BookCabinTest.
 @SpringBootTest
 @AutoConfigureMockMvc
 @Import(ErrorResponseTest.ThrowingController.class)

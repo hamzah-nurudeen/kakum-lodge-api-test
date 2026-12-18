@@ -50,7 +50,9 @@ class BookCabinTest {
     private ResultActions book(long cabinId, String key, String body) throws Exception {
         var request = post("/api/cabins/{cabinId}/bookings", cabinId)
                 .contentType(MediaType.APPLICATION_JSON).content(body);
-        if (key != null) request.header("Idempotency-Key", key);
+        if (key != null) {
+            request.header("Idempotency-Key", key);
+        }
         return mockMvc.perform(request);
     }
 
@@ -224,8 +226,13 @@ class BookCabinTest {
         startTogether.countDown();
 
         List<MockHttpServletResponse> responses = new ArrayList<>();
-        for (Future<MockHttpServletResponse> attempt : attempts) responses.add(attempt.get());
-        pool.shutdown();
+        try {
+            for (Future<MockHttpServletResponse> attempt : attempts) {
+                responses.add(attempt.get());
+            }
+        } finally {
+            pool.shutdownNow();
+        }
 
         // Each retry either got the booking (made or replayed) or was told the first attempt is still running.
         assertThat(responses).allSatisfy(r -> assertThat(r.getStatus()).isIn(201, 409));
