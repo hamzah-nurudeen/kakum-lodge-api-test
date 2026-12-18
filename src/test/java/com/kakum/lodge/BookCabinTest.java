@@ -10,6 +10,7 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -22,7 +23,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 // POST /api/cabins/{cabinId}/bookings with an Idempotency-Key: a retried request gets the original 201, never a
-// second booking. Cabin 3 (Forest Family) sleeps 6 at 1200.00 a night; seed booking 1 holds cabin 2 for 20-23 Dec 2026.
+// second booking. Cabin 3 (Forest Family) sleeps 6 at 1200.00 a night; cabin 1 (Canopy) sleeps 2.
+// Check-in must not be in the past, so every stay here is dated from today rather than fixed on the calendar.
 @SpringBootTest
 @AutoConfigureMockMvc
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
@@ -30,10 +32,16 @@ class BookCabinTest {
 
     private static final String KEY = "retry-booking-nana-1";
 
-    private static final String BODY = """
-            {"checkIn":"2027-01-08","checkOut":"2027-01-11","guests":4,
-             "guestName":"Nana Asante","phone":"0277001122"}
-            """;
+    private static final LocalDate CHECK_IN = LocalDate.now().plusMonths(2);
+    private static final LocalDate CHECK_OUT = CHECK_IN.plusDays(3);
+    private static final String BODY = body(CHECK_IN, CHECK_OUT, 4);
+
+    private static String body(LocalDate checkIn, LocalDate checkOut, int guests) {
+        return """
+                {"checkIn":"%s","checkOut":"%s","guests":%d,
+                 "guestName":"Nana Asante","phone":"0277001122"}
+                """.formatted(checkIn, checkOut, guests);
+    }
 
     @Autowired
     private MockMvc mockMvc;
@@ -94,13 +102,13 @@ class BookCabinTest {
     void theSameKeyOnADifferentRequestIs422() throws Exception {
         book(3, KEY, BODY).andExpect(status().isCreated());
 
-        book(3, KEY, BODY.replace("2027-01-11", "2027-01-12"))
+        book(3, KEY, body(CHECK_IN, CHECK_OUT.plusDays(1), 4))
                 .andExpect(status().isUnprocessableContent())
                 .andExpect(jsonPath("$.status").value(422))
                 .andExpect(jsonPath("$.message").value(
                         "This Idempotency-Key was already used for a different booking request"));
         // Another cabin is a different request too.
-        book(1, KEY, BODY.replace("\"guests\":4", "\"guests\":2")).andExpect(status().isUnprocessableContent());
+        book(1, KEY, body(CHECK_IN, CHECK_OUT, 2)).andExpect(status().isUnprocessableContent());
 
         mockMvc.perform(get("/api/bookings")).andExpect(jsonPath("$.length()").value(3));
     }
@@ -108,7 +116,7 @@ class BookCabinTest {
     @Test
     void differentKeysAreDifferentBookings() throws Exception {
         book(3, "key-one", BODY).andExpect(status().isCreated());
-        book(3, "key-two", BODY.replace("2027-01", "2027-02")).andExpect(status().isCreated())
+        book(3, "key-two", body(CHECK_IN.plusMonths(1), CHECK_OUT.plusMonths(1), 4)).andExpect(status().isCreated())
                 .andExpect(jsonPath("$.id").value(4));
     }
 
@@ -136,7 +144,7 @@ class BookCabinTest {
 
     @Test
     void checkOutMustBeAfterCheckIn() throws Exception {
-        book(3, KEY, BODY.replace("2027-01-11", "2027-01-08"))
+        book(3, KEY, body(CHECK_IN, CHECK_IN, 4))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value("Check-out must be after check-in"));
     }
@@ -156,24 +164,32 @@ class BookCabinTest {
                 .andExpect(jsonPath("$.message").value("Cabin 99 not found"));
     }
 
+    /** Another guest's stay in cabin 3 from CHECK_IN to CHECK_OUT: booking 3. */
+    private void bookFirstStay() throws Exception {
+        book(3, "first-stay", body(CHECK_IN, CHECK_OUT, 2)).andExpect(status().isCreated());
+    }
+
     @Test
     void overlappingDatesAre409WithTheClashingRange() throws Exception {
-        book(2, KEY, BODY.replace("2027-01-08", "2026-12-21").replace("2027-01-11", "2026-12-24"))
+        bookFirstStay();
+
+        book(3, KEY, body(CHECK_IN.plusDays(1), CHECK_OUT.plusDays(1), 4))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.conflicts.length()").value(1))
-                .andExpect(jsonPath("$.conflicts[0].checkIn").value("2026-12-20"))
-                .andExpect(jsonPath("$.conflicts[0].checkOut").value("2026-12-23"))
+                .andExpect(jsonPath("$.conflicts[0].checkIn").value(CHECK_IN.toString()))
+                .andExpect(jsonPath("$.conflicts[0].checkOut").value(CHECK_OUT.toString()))
                 .andExpect(jsonPath("$..guestName").isEmpty());
     }
 
     @Test
     void aRefusedAttemptReleasesTheKeySoARetryIsJudgedAfresh() throws Exception {
-        String overlapping = BODY.replace("2027-01-08", "2026-12-21").replace("2027-01-11", "2026-12-24");
-        book(2, KEY, overlapping).andExpect(status().isConflict());
+        bookFirstStay();
+        String overlapping = body(CHECK_IN.plusDays(1), CHECK_OUT.plusDays(1), 4);
+        book(3, KEY, overlapping).andExpect(status().isConflict());
 
         // The nights free up; the same retry now succeeds instead of replaying the 409.
-        mockMvc.perform(delete("/api/bookings/1")).andExpect(status().isNoContent());
-        book(2, KEY, overlapping)
+        mockMvc.perform(delete("/api/bookings/3")).andExpect(status().isNoContent());
+        book(3, KEY, overlapping)
                 .andExpect(status().isCreated())
                 .andExpect(header().doesNotExist("Idempotent-Replayed"));
     }
