@@ -20,13 +20,13 @@ public class CabinService {
 
     public CabinResponse get(Long id) { return toResponse(find(id)); }
 
-    public CabinResponse create(CabinRequest r) {
-        return toResponse(cabins.save(new Cabin(null, r.name(), r.sleeps(), r.nightlyRate())));
+    public CabinResponse create(CabinRequest request) {
+        return toResponse(cabins.save(new Cabin(null, request.name(), request.sleeps(), request.nightlyRate())));
     }
 
-    public CabinResponse update(Long id, CabinRequest r) {
+    public CabinResponse update(Long id, CabinRequest request) {
         find(id);
-        return toResponse(cabins.save(new Cabin(id, r.name(), r.sleeps(), r.nightlyRate())));
+        return toResponse(cabins.save(new Cabin(id, request.name(), request.sleeps(), request.nightlyRate())));
     }
 
     public void delete(Long id) {

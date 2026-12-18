@@ -2,10 +2,10 @@ package com.kakum.lodge.controller;
 
 import com.kakum.lodge.dto.AvailabilityResponse;
 import com.kakum.lodge.dto.BookCabinRequest;
+import com.kakum.lodge.dto.BookingResponse;
 import com.kakum.lodge.exception.BadRequestException;
 import com.kakum.lodge.service.BookingService;
 import com.kakum.lodge.service.BookingService.Booked;
-import com.kakum.lodge.dto.BookingResponse;
 import jakarta.validation.Valid;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
