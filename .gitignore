@@ -7,3 +7,6 @@ target/
 .project
 .settings/
 .DS_Store
+
+# Local IDE / Claude Code MCP settings
+.mcp.json
