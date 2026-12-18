@@ -5,6 +5,7 @@ import com.kakum.lodge.dto.DateRange;
 import com.kakum.lodge.exception.BadRequestException;
 import com.kakum.lodge.exception.ConflictException;
 import com.kakum.lodge.exception.NotFoundException;
+import com.kakum.lodge.exception.UnprocessableException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -39,6 +40,11 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(ConflictException.class)
     public ResponseEntity<ApiError> conflict(ConflictException ex) {
         return build(HttpStatus.CONFLICT, ex.getMessage(), Map.of(), ex.getConflicts());
+    }
+
+    @ExceptionHandler(UnprocessableException.class)
+    public ResponseEntity<ApiError> unprocessable(UnprocessableException ex) {
+        return build(HttpStatus.UNPROCESSABLE_CONTENT, ex.getMessage(), Map.of());
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)

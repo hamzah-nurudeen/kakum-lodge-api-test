@@ -1,5 +1,6 @@
 package com.kakum.lodge.service;
 
+import com.kakum.lodge.dto.BookCabinRequest;
 import com.kakum.lodge.dto.BookingEventResponse;
 import com.kakum.lodge.dto.BookingRequest;
 import com.kakum.lodge.dto.BookingResponse;
@@ -8,6 +9,7 @@ import com.kakum.lodge.dto.NightlyPriceResponse;
 import com.kakum.lodge.exception.BadRequestException;
 import com.kakum.lodge.exception.ConflictException;
 import com.kakum.lodge.exception.NotFoundException;
+import com.kakum.lodge.exception.UnprocessableException;
 import com.kakum.lodge.model.Booking;
 import com.kakum.lodge.model.BookingEvent;
 import com.kakum.lodge.model.BookingEventType;
@@ -16,6 +18,7 @@ import com.kakum.lodge.model.Quote;
 import com.kakum.lodge.repository.BookingEventRepository;
 import com.kakum.lodge.repository.BookingRepository;
 import com.kakum.lodge.repository.CabinRepository;
+import com.kakum.lodge.service.idempotency.IdempotencyStore;
 import com.kakum.lodge.service.pricing.PricingPolicy;
 import org.springframework.stereotype.Service;
 
@@ -32,14 +35,16 @@ public class BookingService {
     private final CabinRepository cabins;
     private final BookingEventRepository events;
     private final PricingPolicy pricing;
+    private final IdempotencyStore idempotency;
     private final ReentrantLock writeLock = new ReentrantLock();
 
     public BookingService(BookingRepository bookings, CabinRepository cabins, BookingEventRepository events,
-                          PricingPolicy pricing) {
+                          PricingPolicy pricing, IdempotencyStore idempotency) {
         this.bookings = bookings;
         this.cabins = cabins;
         this.events = events;
         this.pricing = pricing;
+        this.idempotency = idempotency;
         // The seed bookings exist before pricing and the log do: price each one, then give it a CREATED entry,
         // so every booking has a stored price and a history.
         for (Booking seed : bookings.findAll()) {
@@ -58,14 +63,66 @@ public class BookingService {
     public BookingResponse get(Long id) { return toResponse(find(id)); }
 
     public BookingResponse create(BookingRequest r) {
-        return underWriteLock(() -> {
-            Cabin cabin = checkRequest(r);
-            checkNoOverlap(r.cabinId(), r.checkIn(), r.checkOut(), null);
-            Booking saved = bookings.save(new Booking(null, r.cabinId(), r.checkIn(), r.checkOut(),
-                    r.guests(), r.guestName(), r.phone()).priced(pricing.quote(cabin, r.checkIn(), r.checkOut())));
-            record(BookingEventType.CREATED, saved);
-            return toResponse(saved);
-        });
+        return underWriteLock(() -> createChecked(r, checkRequest(r)));
+    }
+
+    /** A booking from the new endpoint, and whether it is a retry being given the original answer. */
+    public record Booked(BookingResponse booking, boolean replayed) {}
+
+    /**
+     * Books a cabin once per Idempotency-Key. A retry of a booking already made gets the original response back and
+     * creates nothing; the same key on a different request is refused (422); a retry that overtakes the first
+     * attempt is told to wait (409). If the attempt is refused, the key is released, so a later retry is judged afresh.
+     */
+    public Booked book(Long cabinId, String key, BookCabinRequest body) {
+        BookingRequest r = body.forCabin(cabinId);
+        IdempotencyStore.Claim claim = idempotency.claim(key, fingerprint(r));
+        switch (claim.outcome()) {
+            case REPLAY -> { return new Booked(claim.original(), true); }
+            case IN_PROGRESS -> throw new ConflictException(
+                    "A request with this Idempotency-Key is still in progress; retry shortly");
+            case MISMATCH -> throw new UnprocessableException(
+                    "This Idempotency-Key was already used for a different booking request");
+            case CLAIMED -> { }
+        }
+        BookingResponse created;
+        try {
+            created = underWriteLock(() -> {
+                Cabin cabin = checkRequest(r);
+                if (r.guests() > cabin.getSleeps()) {
+                    throw new BadRequestException(
+                            "Cabin " + cabinId + " sleeps " + cabin.getSleeps() + ", not " + r.guests());
+                }
+                return createChecked(r, cabin);
+            });
+        } catch (RuntimeException refused) {
+            idempotency.release(key);
+            throw refused;
+        }
+        idempotency.complete(key, created);
+        return new Booked(created, false);
+    }
+
+    /** Overlap check, then save, price and CREATED event. The caller holds the write lock and has checked the request. */
+    private BookingResponse createChecked(BookingRequest r, Cabin cabin) {
+        checkNoOverlap(r.cabinId(), r.checkIn(), r.checkOut(), null);
+        Booking saved = bookings.save(new Booking(null, r.cabinId(), r.checkIn(), r.checkOut(),
+                r.guests(), r.guestName(), r.phone()).priced(pricing.quote(cabin, r.checkIn(), r.checkOut())));
+        record(BookingEventType.CREATED, saved);
+        return toResponse(saved);
+    }
+
+    /**
+     * Identifies the request a key was first used for: cabin plus every body field. Each part is length-prefixed,
+     * so no guest name, however odd, can make two different requests look the same.
+     */
+    private static String fingerprint(BookingRequest r) {
+        StringBuilder fp = new StringBuilder();
+        for (Object part : List.of(r.cabinId(), r.checkIn(), r.checkOut(), r.guests(), r.guestName(), r.phone())) {
+            String text = String.valueOf(part);
+            fp.append(text.length()).append(':').append(text).append(';');
+        }
+        return fp.toString();
     }
 
     public BookingResponse update(Long id, BookingRequest r) {
