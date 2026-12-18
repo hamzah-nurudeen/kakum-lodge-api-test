@@ -7,7 +7,12 @@ import jakarta.validation.constraints.NotNull;
 
 import java.time.LocalDate;
 
-/** The body of POST /api/cabins/{cabinId}/bookings. The cabin comes from the path, never from here. */
+/**
+ * The body of POST /api/cabins/{cabinId}/bookings. The cabin comes from the path, never from here. Every rule that
+ * needs only the request is checked here; rules that need the cabin (it exists, it sleeps enough guests, the dates
+ * are free) are checked by the service.
+ */
+@CheckOutAfterCheckIn
 public record BookCabinRequest(
         @NotNull @FutureOrPresent LocalDate checkIn,
         @NotNull LocalDate checkOut,

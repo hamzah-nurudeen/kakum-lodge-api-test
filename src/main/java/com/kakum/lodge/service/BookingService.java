@@ -80,8 +80,12 @@ public class BookingService {
      * Books a cabin once per Idempotency-Key. A retry of a booking already made gets the original response back and
      * creates nothing; the same key on a different request is refused (422); a retry that overtakes the first
      * attempt is told to wait (409). If the attempt is refused, the key is released, so a later retry is judged afresh.
+     * Without a key a retry can't be recognised, so the key is required (400).
      */
     public Booked book(Long cabinId, String key, BookCabinRequest body) {
+        if (key == null || key.isBlank()) {
+            throw new BadRequestException("The Idempotency-Key header is required");
+        }
         BookingRequest request = body.forCabin(cabinId);
         IdempotencyStore.Claim claim = idempotency.claim(key, fingerprint(request));
         switch (claim.outcome()) {

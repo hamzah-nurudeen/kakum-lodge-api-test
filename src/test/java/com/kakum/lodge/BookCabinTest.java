@@ -146,7 +146,10 @@ class BookCabinTest {
     void checkOutMustBeAfterCheckIn() throws Exception {
         book(3, KEY, body(CHECK_IN, CHECK_IN, 4))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message").value("Check-out must be after check-in"));
+                .andExpect(jsonPath("$.fields.checkOut").value("must be after checkIn"));
+        book(3, KEY, body(CHECK_IN, CHECK_IN.minusDays(2), 4))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fields.checkOut").value("must be after checkIn"));
     }
 
     @Test

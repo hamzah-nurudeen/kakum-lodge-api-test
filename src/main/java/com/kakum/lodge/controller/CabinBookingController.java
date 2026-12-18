@@ -3,7 +3,6 @@ package com.kakum.lodge.controller;
 import com.kakum.lodge.dto.AvailabilityResponse;
 import com.kakum.lodge.dto.BookCabinRequest;
 import com.kakum.lodge.dto.BookingResponse;
-import com.kakum.lodge.exception.BadRequestException;
 import com.kakum.lodge.service.BookingService;
 import com.kakum.lodge.service.BookingService.Booked;
 import jakarta.validation.Valid;
@@ -23,7 +22,6 @@ import java.time.LocalDate;
 @RequestMapping("/api/cabins/{cabinId}")
 public class CabinBookingController {
 
-    static final String IDEMPOTENCY_KEY = "Idempotency-Key";
     static final String REPLAYED = "Idempotent-Replayed";
 
     private final BookingService service;
@@ -39,12 +37,9 @@ public class CabinBookingController {
 
     @PostMapping("/bookings")
     public ResponseEntity<BookingResponse> book(@PathVariable Long cabinId,
-                                                @RequestHeader(name = IDEMPOTENCY_KEY, required = false) String key,
+                                                @RequestHeader(name = "Idempotency-Key", required = false) String key,
                                                 @Valid @RequestBody BookCabinRequest request) {
-        // Checked here, not by required = true, so a missing key gets the same ApiError body as every other 400.
-        if (key == null || key.isBlank()) {
-            throw new BadRequestException("The " + IDEMPOTENCY_KEY + " header is required");
-        }
+        // Optional here on purpose: the service enforces the key, so a missing one is a normal ApiError 400.
         Booked booked = service.book(cabinId, key, request);
         // The booking's one canonical address, so the existing GET, PUT and DELETE work on it.
         URI location = ServletUriComponentsBuilder.fromCurrentContextPath()
