@@ -70,7 +70,7 @@ public class BookingService {
     public BookingResponse get(Long id) { return toResponse(find(id)); }
 
     public BookingResponse create(BookingRequest request) {
-        return underWriteLock(() -> createChecked(request, checkRequest(request)));
+        return toResponse(underWriteLock(() -> createChecked(request, checkRequest(request))));
     }
 
     /** A booking from the new endpoint, and whether it is a retry being given the original answer. */
@@ -85,16 +85,16 @@ public class BookingService {
         BookingRequest request = body.forCabin(cabinId);
         IdempotencyStore.Claim claim = idempotency.claim(key, fingerprint(request));
         switch (claim.outcome()) {
-            case REPLAY -> { return new Booked(claim.original(), true); }
+            case REPLAY -> { return new Booked(toResponse(claim.original()), true); }
             case IN_PROGRESS -> throw new ConflictException(
                     "A request with this Idempotency-Key is still in progress; retry shortly");
             case MISMATCH -> throw new UnprocessableException(
                     "This Idempotency-Key was already used for a different booking request");
             case CLAIMED -> { }
         }
-        BookingResponse created;
+        boolean booked = false;
         try {
-            created = underWriteLock(() -> {
+            Booking created = underWriteLock(() -> {
                 Cabin cabin = checkRequest(request);
                 if (request.guests() > cabin.getSleeps()) {
                     throw new BadRequestException(
@@ -102,20 +102,23 @@ public class BookingService {
                 }
                 return createChecked(request, cabin);
             });
-        } catch (RuntimeException refused) {
-            idempotency.release(key);
-            throw refused;
+            idempotency.complete(key, claim.attempt(), created);
+            booked = true;
+            return new Booked(toResponse(created), false);
+        } finally {
+            // Whatever stopped the attempt, it created nothing: free the key so a retry is judged afresh.
+            if (!booked) {
+                idempotency.release(key, claim.attempt());
+            }
         }
-        idempotency.complete(key, created);
-        return new Booked(created, false);
     }
 
     /** Overlap check, then save with its price and a CREATED event. The caller holds the lock, request checked. */
-    private BookingResponse createChecked(BookingRequest request, Cabin cabin) {
+    private Booking createChecked(BookingRequest request, Cabin cabin) {
         checkNoOverlap(request.cabinId(), request.checkIn(), request.checkOut(), null);
         Booking saved = bookings.save(pricedBooking(null, request, cabin));
         record(BookingEventType.CREATED, saved);
-        return toResponse(saved);
+        return saved;
     }
 
     /** A confirmed booking built from the request, priced at today's rates. {@code id} is null for a new booking. */
