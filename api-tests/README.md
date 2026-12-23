@@ -15,6 +15,7 @@ Black-box tests for the booking API, written with REST Assured and JUnit. What t
 | `src/test/resources/schemas` | The shape each response must have |
 | `src/test/resources/testdata` | Overlaps and invalid inputs, one per line |
 | `docker` | Runs the API and the tests in containers |
+| `postman` | A collection for exploring the API by hand |
 
 ## Running them
 
@@ -64,3 +65,13 @@ Then open `target/allure-report/index.html`. It is one file, so it can be sent t
 test case; a failed one shows what was expected, what came back, and each request and response.
 
 `clean` in the test command clears the last run's results. Without it, the report counts both runs.
+
+## Exploring by hand with Postman
+
+1. Start the API fresh, as in "Running them".
+2. In Postman, choose **Import** and pick `postman/kakum-lodge.postman_collection.json`.
+3. Send the requests from top to bottom. Each name ends with the status to expect, and its description says what to
+   look for.
+
+To go through it again, restart the API first, so the ids start over. The stays are in June to September 2027; move
+the dates once those have passed.
