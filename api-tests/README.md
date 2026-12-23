@@ -13,13 +13,14 @@ Black-box tests for the booking API, written with REST Assured and JUnit. What t
 | `src/test/java/api/tests` | The tests, one folder per feature |
 | `src/test/java/api/utils` | `TestData`: dates and standard bookings |
 | `src/test/resources/schemas` | The shape each response must have |
+| `src/test/resources/testdata` | Overlaps and invalid inputs, one per line |
 
 ## Running them
 
 Needs JDK 21 or newer. The Maven wrapper downloads Maven itself.
 
 1. Start the API from the repository root: `api-tests/mvnw spring-boot:run`
-2. In a second terminal, from `api-tests/`: `./mvnw test`
+2. In a second terminal, from `api-tests/`: `./mvnw clean test`
 
 On Windows PowerShell, use `api-tests\mvnw.cmd` and `.\mvnw.cmd`.
 
@@ -31,3 +32,16 @@ BASE_URL=http://localhost:9090 ./mvnw test
 ```powershell
 $env:BASE_URL = "http://localhost:9090"; .\mvnw.cmd test
 ```
+
+## The report
+
+After a run, passed or failed:
+
+```bash
+./mvnw allure:report
+```
+
+Then open `target/allure-report/index.html`. It is one file, so it can be sent to anyone. **Suites** lists every
+test case; a failed one shows what was expected, what came back, and each request and response.
+
+`clean` in the test command clears the last run's results. Without it, the report counts both runs.

@@ -1,10 +1,11 @@
 package api.specs;
 
+import io.qameta.allure.restassured.AllureRestAssured;
 import io.restassured.builder.RequestSpecBuilder;
 import io.restassured.http.ContentType;
 import io.restassured.specification.RequestSpecification;
 
-/** The settings every request shares: the API's address and JSON in and out. */
+/** The settings every request shares: the API's address, JSON in and out, and a copy of each call for the report. */
 public class RequestSpecs {
 
     public static RequestSpecification lodgeApi() {
@@ -12,6 +13,7 @@ public class RequestSpecs {
                 .setBaseUri(baseUrl())
                 .setContentType(ContentType.JSON)
                 .setAccept(ContentType.JSON)
+                .addFilter(new AllureRestAssured())
                 .build();
     }
 
