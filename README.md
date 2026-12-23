@@ -1,5 +1,11 @@
 # Kakum Lodge: Cabins API
 
+> **API Testing lab.** This repository adds an automated test suite for the API below, whose code is unchanged.
+> Start here: [test plan](docs/test-plan.md) · [test suite and how to run it](api-tests/README.md) ·
+> [test note and results](docs/api-test-note.md) · [sample report](docs/sample-report/passed-run.html) ·
+> [Postman collection](api-tests/postman/kakum-lodge.postman_collection.json) ·
+> [pipeline](.github/workflows/api-tests.yml)
+
 Starter repository for the **Spring Web Fundamentals** applied lab. Read the lab
 brief alongside this repository; it explains the business, what you must deliver,
 and how your work is assessed.
