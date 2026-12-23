@@ -1,0 +1,659 @@
+{
+  "info": {
+    "name": "Kakum Lodge API",
+    "description": "Requests for exploring the booking API by hand. Start the API fresh, then send them from top to bottom: each name ends with the status to expect, and each description says what to look for. The booking and cabin ids assume a freshly started API; if yours differ, change bookingId under the collection's Variables.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "1. Cabins",
+      "item": [
+        {
+          "name": "List cabins (200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/cabins",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "cabins"
+              ]
+            },
+            "description": "Expect: 200, the three cabins the API starts with"
+          }
+        },
+        {
+          "name": "Read a cabin (200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/cabins/{{cabinId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "cabins",
+                "{{cabinId}}"
+              ]
+            },
+            "description": "Expect: 200, the Forest Family cabin"
+          }
+        },
+        {
+          "name": "Add a cabin (201)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/cabins",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "cabins"
+              ]
+            },
+            "description": "Expect: 201, and a Location header ending /api/cabins/4",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Lakeside\",\n  \"sleeps\": 4,\n  \"nightlyRate\": 100.0\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Change the new cabin (200)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/cabins/4",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "cabins",
+                "4"
+              ]
+            },
+            "description": "Expect: 200, with the new name and rate",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Hilltop\",\n  \"sleeps\": 6,\n  \"nightlyRate\": 150.0\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Remove the new cabin (204)",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/cabins/4",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "cabins",
+                "4"
+              ]
+            },
+            "description": "Expect: 204, with no body"
+          }
+        },
+        {
+          "name": "Read a cabin that does not exist (404)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/cabins/999",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "cabins",
+                "999"
+              ]
+            },
+            "description": "Expect: 404, with an error body"
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Book a cabin",
+      "item": [
+        {
+          "name": "Book a free cabin (201)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "postman-1"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/cabins/{{cabinId}}/bookings",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "cabins",
+                "{{cabinId}}",
+                "bookings"
+              ]
+            },
+            "description": "Expect: 201, status CONFIRMED, total 3600.00, and a Location header",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"checkIn\": \"2027-06-01\",\n  \"checkOut\": \"2027-06-04\",\n  \"guests\": 2,\n  \"guestName\": \"Ama Mensah\",\n  \"phone\": \"0241234567\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "RETRY: send the same request again (201)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "postman-1"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/cabins/{{cabinId}}/bookings",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "cabins",
+                "{{cabinId}}",
+                "bookings"
+              ]
+            },
+            "description": "Expect: 201, the same booking id, and the header Idempotent-Replayed: true",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"checkIn\": \"2027-06-01\",\n  \"checkOut\": \"2027-06-04\",\n  \"guests\": 2,\n  \"guestName\": \"Ama Mensah\",\n  \"phone\": \"0241234567\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Reuse the key for other dates (422)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "postman-1"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/cabins/{{cabinId}}/bookings",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "cabins",
+                "{{cabinId}}",
+                "bookings"
+              ]
+            },
+            "description": "Expect: 422, a key belongs to one request",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"checkIn\": \"2027-07-01\",\n  \"checkOut\": \"2027-07-03\",\n  \"guests\": 2,\n  \"guestName\": \"Ama Mensah\",\n  \"phone\": \"0241234567\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "OVERLAP: another guest wants the same nights (409)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "postman-2"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/cabins/{{cabinId}}/bookings",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "cabins",
+                "{{cabinId}}",
+                "bookings"
+              ]
+            },
+            "description": "Expect: 409, with the taken dates under conflicts",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"checkIn\": \"2027-06-02\",\n  \"checkOut\": \"2027-06-05\",\n  \"guests\": 2,\n  \"guestName\": \"Ama Mensah\",\n  \"phone\": \"0241234567\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Book without a key (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/cabins/{{cabinId}}/bookings",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "cabins",
+                "{{cabinId}}",
+                "bookings"
+              ]
+            },
+            "description": "Expect: 400, the Idempotency-Key header is required",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"checkIn\": \"2027-06-01\",\n  \"checkOut\": \"2027-06-04\",\n  \"guests\": 2,\n  \"guestName\": \"Ama Mensah\",\n  \"phone\": \"0241234567\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Check-out before check-in (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "postman-3"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/cabins/{{cabinId}}/bookings",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "cabins",
+                "{{cabinId}}",
+                "bookings"
+              ]
+            },
+            "description": "Expect: 400, fields names checkOut",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"checkIn\": \"2027-08-04\",\n  \"checkOut\": \"2027-08-01\",\n  \"guests\": 2,\n  \"guestName\": \"Ama Mensah\",\n  \"phone\": \"0241234567\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Book through the older endpoint (201)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/bookings",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "bookings"
+              ]
+            },
+            "description": "Expect: 201, a second booking",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"cabinId\": 3,\n  \"checkIn\": \"2027-09-01\",\n  \"checkOut\": \"2027-09-03\",\n  \"guests\": 2,\n  \"guestName\": \"Ama Mensah\",\n  \"phone\": \"0241234567\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Check availability",
+      "item": [
+        {
+          "name": "Dates that are free (200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/cabins/{{cabinId}}/availability?from=2027-06-10&to=2027-06-12",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "cabins",
+                "{{cabinId}}",
+                "availability"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "2027-06-10"
+                },
+                {
+                  "key": "to",
+                  "value": "2027-06-12"
+                }
+              ]
+            },
+            "description": "Expect: 200, available is true, with a price"
+          }
+        },
+        {
+          "name": "Dates that are taken (200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/cabins/{{cabinId}}/availability?from=2027-06-01&to=2027-06-04",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "cabins",
+                "{{cabinId}}",
+                "availability"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "2027-06-01"
+                },
+                {
+                  "key": "to",
+                  "value": "2027-06-04"
+                }
+              ]
+            },
+            "description": "Expect: 200, available is false, with the taken dates"
+          }
+        },
+        {
+          "name": "Leave out a date (400)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/cabins/{{cabinId}}/availability?from=2027-06-01",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "cabins",
+                "{{cabinId}}",
+                "availability"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "2027-06-01"
+                }
+              ]
+            },
+            "description": "Expect: 400, fields names to"
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Read, change and cancel",
+      "item": [
+        {
+          "name": "List a cabin's bookings (200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/bookings?cabinId={{cabinId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "bookings"
+              ],
+              "query": [
+                {
+                  "key": "cabinId",
+                  "value": "{{cabinId}}"
+                }
+              ]
+            },
+            "description": "Expect: 200, two bookings: the retry did not make another"
+          }
+        },
+        {
+          "name": "Read a booking (200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/bookings/{{bookingId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "bookings",
+                "{{bookingId}}"
+              ]
+            },
+            "description": "Expect: 200, the booking from folder 2"
+          }
+        },
+        {
+          "name": "Change a booking (200)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/bookings/{{bookingId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "bookings",
+                "{{bookingId}}"
+              ]
+            },
+            "description": "Expect: 200, the new dates and a new total of 2400.00",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"cabinId\": 3,\n  \"checkIn\": \"2027-06-10\",\n  \"checkOut\": \"2027-06-12\",\n  \"guests\": 2,\n  \"guestName\": \"Ama Mensah\",\n  \"phone\": \"0241234567\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Cancel a booking (204)",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/bookings/{{bookingId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "bookings",
+                "{{bookingId}}"
+              ]
+            },
+            "description": "Expect: 204, with no body"
+          }
+        },
+        {
+          "name": "Read the cancelled booking (404)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/bookings/{{bookingId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "bookings",
+                "{{bookingId}}"
+              ]
+            },
+            "description": "Expect: 404, it is gone for the front desk"
+          }
+        },
+        {
+          "name": "Read its history (200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/bookings/{{bookingId}}/history",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "bookings",
+                "{{bookingId}}",
+                "history"
+              ]
+            },
+            "description": "Expect: 200, CREATED, UPDATED and CANCELLED"
+          }
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8080"
+    },
+    {
+      "key": "cabinId",
+      "value": "3"
+    },
+    {
+      "key": "bookingId",
+      "value": "3"
+    }
+  ]
+}

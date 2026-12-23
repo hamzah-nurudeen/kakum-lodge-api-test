@@ -1,0 +1,6 @@
+overlap,checkInDay,checkOutDay
+same dates,0,3
+inside the booked stay,1,2
+around the booked stay,-1,4
+over the start,-1,1
+over the end,2,4

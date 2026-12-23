@@ -1,0 +1,5 @@
+# The report tool that allure:report downloads
+.allure/
+
+# Reports copied out of the Docker run
+reports/

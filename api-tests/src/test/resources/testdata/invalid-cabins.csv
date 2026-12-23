@@ -1,0 +1,5 @@
+problem,name,sleeps,nightlyRate,wrongField
+blank name," ",4,100.00,name
+sleeps nobody,Hilltop,0,100.00,sleeps
+negative rate,Hilltop,4,-1.00,nightlyRate
+no rate,Hilltop,4,,nightlyRate

@@ -1,0 +1,27 @@
+name: API tests
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  api-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v7
+
+      # Starts the API, runs the tests and makes the report. Fails if any test fails.
+      - name: Run the tests in Docker
+        run: docker compose -f api-tests/docker/docker-compose.yml up --build --exit-code-from tests
+
+      # always(): a failed run is when the report is needed most.
+      - name: Publish the Allure report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: allure-report
+          path: api-tests/reports/allure-report.html
+          if-no-files-found: error
