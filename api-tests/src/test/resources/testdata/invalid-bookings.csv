@@ -1,0 +1,9 @@
+problem,checkInDay,checkOutDay,guests,guestName,phone,wrongField
+no check-in,,3,2,Ama Mensah,0241234567,checkIn
+check-in in the past,-60,3,2,Ama Mensah,0241234567,checkIn
+no check-out,0,,2,Ama Mensah,0241234567,checkOut
+check-out on the check-in day,0,0,2,Ama Mensah,0241234567,checkOut
+check-out before check-in,0,-1,2,Ama Mensah,0241234567,checkOut
+no guests,0,3,0,Ama Mensah,0241234567,guests
+blank name,0,3,2," ",0241234567,guestName
+blank phone,0,3,2,Ama Mensah," ",phone
