@@ -1,0 +1,7 @@
+problem,hasCabin,checkInDay,checkOutDay,guests,guestName,phone,wrongField
+no cabin,false,0,3,2,Ama Mensah,0241234567,cabinId
+no check-in,true,,3,2,Ama Mensah,0241234567,checkIn
+no check-out,true,0,,2,Ama Mensah,0241234567,checkOut
+no guests,true,0,3,0,Ama Mensah,0241234567,guests
+blank name,true,0,3,2," ",0241234567,guestName
+blank phone,true,0,3,2,Ama Mensah," ",phone
