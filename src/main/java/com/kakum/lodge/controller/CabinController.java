@@ -6,9 +6,7 @@ import com.kakum.lodge.service.CabinService;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
-import java.net.URI;
 import java.util.List;
 
 @RestController
@@ -28,9 +26,7 @@ public class CabinController {
     @PostMapping
     public ResponseEntity<CabinResponse> create(@Valid @RequestBody CabinRequest request) {
         CabinResponse created = service.create(request);
-        URI location = ServletUriComponentsBuilder.fromCurrentRequest()
-                .path("/{id}").buildAndExpand(created.id()).toUri();
-        return ResponseEntity.created(location).body(created);
+        return ResponseEntity.created(ResourceLocations.cabin(created.id())).body(created);
     }
 
     @PutMapping("/{id}")

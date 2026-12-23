@@ -1,11 +1,9 @@
 package com.kakum.lodge.service.idempotency;
 
-import com.kakum.lodge.dto.BookingResponse;
-import com.kakum.lodge.model.BookingStatus;
+import com.kakum.lodge.model.Booking;
 import com.kakum.lodge.service.idempotency.IdempotencyStore.Outcome;
 import org.junit.jupiter.api.Test;
 
-import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -21,7 +19,7 @@ import java.util.concurrent.Future;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-// A plain unit test: no Spring, just the key lifecycle (claim, then complete or release; retention).
+// A plain unit test: no Spring, just the key lifecycle (claim, then complete or release; time limits; clean-up).
 class IdempotencyStoreTest {
 
     private static final String KEY = "retry-booking-nana-1";
@@ -29,11 +27,17 @@ class IdempotencyStoreTest {
     private static final String REQUEST_B = "cabin=3|2027-01-08|2027-01-12|4|Nana Asante|0277001122";
 
     private final MovableClock clock = new MovableClock(Instant.parse("2027-01-01T10:00:00Z"));
-    private final IdempotencyStore store = new IdempotencyStore(clock, Duration.ofHours(24));
+    private final IdempotencyStore store = new IdempotencyStore(clock, Duration.ofHours(24), Duration.ofSeconds(30));
 
-    private static final BookingResponse BOOKED = new BookingResponse(3L, 3L,
-            LocalDate.parse("2027-01-08"), LocalDate.parse("2027-01-11"), 4, "Nana Asante", "0277001122",
-            BookingStatus.CONFIRMED, List.of(), new BigDecimal("3600.00"));
+    private static final Booking BOOKED = new Booking(3L, 3L,
+            LocalDate.parse("2027-01-08"), LocalDate.parse("2027-01-11"), 4, "Nana Asante", "0277001122");
+
+    /** Claims the key for REQUEST_A and returns the attempt, as the booking flow does. */
+    private long claimA() {
+        IdempotencyStore.Claim claim = store.claim(KEY, REQUEST_A);
+        assertThat(claim.outcome()).isEqualTo(Outcome.CLAIMED);
+        return claim.attempt();
+    }
 
     @Test
     void theFirstUseOfAKeyClaimsIt() {
@@ -42,15 +46,14 @@ class IdempotencyStoreTest {
 
     @Test
     void aRetryWhileTheFirstIsStillRunningIsToldToWait() {
-        store.claim(KEY, REQUEST_A);
+        claimA();
 
         assertThat(store.claim(KEY, REQUEST_A).outcome()).isEqualTo(Outcome.IN_PROGRESS);
     }
 
     @Test
     void aRetryAfterTheBookingWasMadeGetsTheOriginalResponse() {
-        store.claim(KEY, REQUEST_A);
-        store.complete(KEY, BOOKED);
+        store.complete(KEY, claimA(), BOOKED);
 
         IdempotencyStore.Claim retry = store.claim(KEY, REQUEST_A);
         assertThat(retry.outcome()).isEqualTo(Outcome.REPLAY);
@@ -61,34 +64,32 @@ class IdempotencyStoreTest {
 
     @Test
     void reusingAKeyForADifferentRequestIsAMismatch() {
-        store.claim(KEY, REQUEST_A);
+        long attempt = claimA();
         assertThat(store.claim(KEY, REQUEST_B).outcome()).isEqualTo(Outcome.MISMATCH);
 
-        store.complete(KEY, BOOKED);
+        store.complete(KEY, attempt, BOOKED);
         assertThat(store.claim(KEY, REQUEST_B).outcome()).isEqualTo(Outcome.MISMATCH);
     }
 
     @Test
     void aReleasedKeyCanBeClaimedAgain() {
-        store.claim(KEY, REQUEST_A);
-        store.release(KEY);
+        store.release(KEY, claimA());
 
         assertThat(store.claim(KEY, REQUEST_A).outcome()).isEqualTo(Outcome.CLAIMED);
     }
 
     @Test
     void releasingNeverForgetsACompletedBooking() {
-        store.claim(KEY, REQUEST_A);
-        store.complete(KEY, BOOKED);
-        store.release(KEY);
+        long attempt = claimA();
+        store.complete(KEY, attempt, BOOKED);
+        store.release(KEY, attempt);
 
         assertThat(store.claim(KEY, REQUEST_A).outcome()).isEqualTo(Outcome.REPLAY);
     }
 
     @Test
     void aCompletedKeyIsKeptFor24HoursThenForgotten() {
-        store.claim(KEY, REQUEST_A);
-        store.complete(KEY, BOOKED);
+        store.complete(KEY, claimA(), BOOKED);
 
         clock.advance(Duration.ofHours(24).minusSeconds(1));
         assertThat(store.claim(KEY, REQUEST_A).outcome()).isEqualTo(Outcome.REPLAY);
@@ -98,8 +99,47 @@ class IdempotencyStoreTest {
     }
 
     @Test
+    void anAttemptThatDiedFreesItsKeyAfter30Seconds() {
+        claimA();
+
+        clock.advance(Duration.ofSeconds(29));
+        assertThat(store.claim(KEY, REQUEST_A).outcome()).isEqualTo(Outcome.IN_PROGRESS);
+
+        clock.advance(Duration.ofSeconds(1));
+        assertThat(store.claim(KEY, REQUEST_A).outcome()).isEqualTo(Outcome.CLAIMED);
+    }
+
+    @Test
+    void anAttemptThatWasTakenOverCannotFinishOrReleaseTheNewOne() {
+        long stale = claimA();
+        clock.advance(Duration.ofSeconds(30));
+        long current = claimA();
+
+        store.release(KEY, stale);
+        assertThat(store.claim(KEY, REQUEST_A).outcome()).isEqualTo(Outcome.IN_PROGRESS);
+        store.complete(KEY, stale, BOOKED);
+        assertThat(store.claim(KEY, REQUEST_A).outcome()).isEqualTo(Outcome.IN_PROGRESS);
+
+        store.complete(KEY, current, BOOKED);
+        assertThat(store.claim(KEY, REQUEST_A).outcome()).isEqualTo(Outcome.REPLAY);
+    }
+
+    @Test
+    void theSweepDropsExpiredKeysAndKeepsLiveOnes() {
+        store.complete("booked-yesterday", store.claim("booked-yesterday", REQUEST_A).attempt(), BOOKED);
+        store.claim("died-mid-flight", REQUEST_A);
+        clock.advance(Duration.ofHours(23));
+        store.complete(KEY, claimA(), BOOKED);
+        clock.advance(Duration.ofHours(1));
+
+        assertThat(store.evictExpired()).isEqualTo(2);
+        assertThat(store.claim(KEY, REQUEST_A).outcome()).isEqualTo(Outcome.REPLAY);
+        assertThat(store.evictExpired()).isZero();
+    }
+
+    @Test
     void differentKeysDoNotAffectEachOther() {
-        store.claim(KEY, REQUEST_A);
+        claimA();
 
         assertThat(store.claim("another-key", REQUEST_A).outcome()).isEqualTo(Outcome.CLAIMED);
     }
@@ -119,8 +159,13 @@ class IdempotencyStoreTest {
         startTogether.countDown();
 
         List<Outcome> outcomes = new ArrayList<>();
-        for (Future<Outcome> claim : claims) outcomes.add(claim.get());
-        pool.shutdown();
+        try {
+            for (Future<Outcome> claim : claims) {
+                outcomes.add(claim.get());
+            }
+        } finally {
+            pool.shutdownNow();
+        }
 
         assertThat(outcomes).filteredOn(o -> o == Outcome.CLAIMED).hasSize(1);
         assertThat(outcomes).filteredOn(o -> o == Outcome.IN_PROGRESS).hasSize(retries - 1);

@@ -9,6 +9,8 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
+import java.time.LocalDate;
+
 import static org.hamcrest.Matchers.contains;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -86,16 +88,19 @@ class CabinAvailabilityTest {
 
     @Test
     void availableMeansABookingWouldSucceed() throws Exception {
-        availability(3, "2027-01-08", "2027-01-11").andExpect(jsonPath("$.available").value(true));
+        // Booking refuses a check-in in the past, so this stay is dated from today.
+        String from = LocalDate.now().plusMonths(2).toString();
+        String to = LocalDate.now().plusMonths(2).plusDays(3).toString();
+        availability(3, from, to).andExpect(jsonPath("$.available").value(true));
         mockMvc.perform(post("/api/cabins/3/bookings").header("Idempotency-Key", "avail-check-1")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"checkIn":"2027-01-08","checkOut":"2027-01-11","guests":4,
+                                {"checkIn":"%s","checkOut":"%s","guests":4,
                                  "guestName":"Nana Asante","phone":"0277001122"}
-                                """))
+                                """.formatted(from, to)))
                 .andExpect(status().isCreated());
 
-        availability(3, "2027-01-08", "2027-01-11").andExpect(jsonPath("$.available").value(false));
+        availability(3, from, to).andExpect(jsonPath("$.available").value(false));
     }
 
     @Test
@@ -128,6 +133,6 @@ class CabinAvailabilityTest {
                 .andExpect(jsonPath("$.fields.to").value("is required"));
         availability(2, "next-week", "2027-01-11")
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.fields.from").value("must be a valid LocalDate"));
+                .andExpect(jsonPath("$.fields.from").value("must be a date (YYYY-MM-DD)"));
     }
 }
