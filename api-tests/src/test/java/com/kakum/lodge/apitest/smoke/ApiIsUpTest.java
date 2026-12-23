@@ -1,11 +1,11 @@
 package com.kakum.lodge.apitest.smoke;
 
-import com.kakum.lodge.apitest.support.ApiConfig;
 import io.restassured.http.ContentType;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import static com.kakum.lodge.apitest.support.RequestSpecs.lodgeApi;
 import static io.restassured.RestAssured.given;
 
 @Tag("smoke")
@@ -16,12 +16,10 @@ class ApiIsUpTest {
     @DisplayName("Listing the cabins answers 200 with JSON")
     void listingTheCabinsAnswers200WithJson() {
         given()
-                .baseUri(ApiConfig.baseUrl())
-                .accept(ContentType.JSON)
+                .spec(lodgeApi())
         .when()
                 .get("/api/cabins")
         .then()
-                .log().ifValidationFails()
                 .statusCode(200)
                 .contentType(ContentType.JSON);
     }
