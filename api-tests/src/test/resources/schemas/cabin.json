@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "One cabin",
+  "type": "object",
+  "required": [
+    "id",
+    "name",
+    "sleeps",
+    "nightlyRate"
+  ],
+  "properties": {
+    "id": {
+      "type": "integer"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sleeps": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "nightlyRate": {
+      "type": "number",
+      "minimum": 0
+    }
+  }
+}

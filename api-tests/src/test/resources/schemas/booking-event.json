@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "One entry in a booking's history",
+  "type": "object",
+  "required": [
+    "type",
+    "at",
+    "booking"
+  ],
+  "properties": {
+    "type": {
+      "enum": [
+        "CREATED",
+        "UPDATED",
+        "CANCELLED"
+      ]
+    },
+    "at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$"
+    },
+    "booking": {
+      "$ref": "booking.json"
+    }
+  }
+}
