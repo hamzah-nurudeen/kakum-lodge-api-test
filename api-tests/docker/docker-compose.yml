@@ -1,0 +1,24 @@
+# Starts the API, waits until it answers, then runs the tests against it.
+name: kakum-lodge-tests
+
+services:
+  api:
+    build:
+      context: ../..
+      dockerfile: api-tests/docker/api.Dockerfile
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/api/cabins"]
+      interval: 2s
+      retries: 30
+
+  tests:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    environment:
+      BASE_URL: http://api:8080
+    volumes:
+      - ../reports:/reports
+    depends_on:
+      api:
+        condition: service_healthy

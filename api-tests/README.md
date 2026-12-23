@@ -14,6 +14,7 @@ Black-box tests for the booking API, written with REST Assured and JUnit. What t
 | `src/test/java/api/utils` | `TestData`: dates and standard bookings |
 | `src/test/resources/schemas` | The shape each response must have |
 | `src/test/resources/testdata` | Overlaps and invalid inputs, one per line |
+| `docker` | Runs the API and the tests in containers |
 
 ## Running them
 
@@ -32,6 +33,18 @@ BASE_URL=http://localhost:9090 ./mvnw test
 ```powershell
 $env:BASE_URL = "http://localhost:9090"; .\mvnw.cmd test
 ```
+
+## Running everything in Docker
+
+Needs only Docker. From `api-tests/`:
+
+```bash
+docker compose -f docker/docker-compose.yml up --build --exit-code-from tests
+docker compose -f docker/docker-compose.yml down
+```
+
+The first command starts the API, runs the tests against it and saves the report as `reports/allure-report.html`.
+It ends with an error if any test failed. The second removes the containers.
 
 ## The report
 
