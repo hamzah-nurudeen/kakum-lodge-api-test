@@ -1,0 +1,3 @@
+# The wrapper must keep Unix line endings to run in Linux containers and CI.
+mvnw text eol=lf
+*.cmd text eol=crlf
