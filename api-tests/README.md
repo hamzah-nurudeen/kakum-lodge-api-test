@@ -46,6 +46,12 @@ docker compose -f docker/docker-compose.yml down
 The first command starts the API, runs the tests against it and saves the report as `reports/allure-report.html`.
 It ends with an error if any test failed. The second removes the containers.
 
+## In the pipeline
+
+[`.github/workflows/api-tests.yml`](../.github/workflows/api-tests.yml) runs the same Docker command on every push
+and pull request. A failed test fails the run. To read the report, open the run on GitHub's **Actions** tab and
+download **allure-report** under Artifacts; it is there for failed runs too.
+
 ## The report
 
 After a run, passed or failed:
