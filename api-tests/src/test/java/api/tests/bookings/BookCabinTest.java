@@ -14,6 +14,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import static api.specs.RequestSpecs.lodgeApi;
 import static api.utils.TestData.day;
+import static api.utils.TestData.dayOrNothing;
 import static api.utils.TestData.standardStay;
 import static io.restassured.RestAssured.given;
 import static io.restassured.module.jsv.JsonSchemaValidator.matchesJsonSchemaInClasspath;
@@ -94,10 +95,9 @@ class BookCabinTest extends BaseTest {
     @CsvFileSource(resources = "/testdata/invalid-bookings.csv", numLinesToSkip = 1)
     void invalidBookingIsRejected(String problem, Integer checkInDay, Integer checkOutDay, int guests,
                                   String guestName, String phone, String wrongField) {
-        // given a booking with one wrong field (an empty day in the file means the date is left out)
-        String checkIn = checkInDay == null ? null : day(checkInDay);
-        String checkOut = checkOutDay == null ? null : day(checkOutDay);
-        BookingRequest booking = new BookingRequest(null, checkIn, checkOut, guests, guestName, phone);
+        // given a booking with one wrong field
+        BookingRequest booking = new BookingRequest(null, dayOrNothing(checkInDay), dayOrNothing(checkOutDay),
+                guests, guestName, phone);
 
         // when it is sent
         Response answer = sendBooking(booking, newKey());

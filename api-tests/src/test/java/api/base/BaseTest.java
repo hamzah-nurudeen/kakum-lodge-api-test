@@ -8,6 +8,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -22,14 +23,30 @@ public abstract class BaseTest {
     /** This test's own cabin: sleeps 4, 100.00 a night. */
     protected long cabinId;
 
+    private final List<Long> cabinsToRemove = new ArrayList<>();
+
     @BeforeAll
     static void logFailures() {
         RestAssured.enableLoggingOfRequestAndResponseIfValidationFails();
     }
 
     @BeforeEach
-    void createCabin() {
-        cabinId = given()
+    void setUp() {
+        cabinId = createCabin();
+    }
+
+    @AfterEach
+    void cleanUp() {
+        for (long cabin : cabinsToRemove) {
+            for (long booking : bookingIds(cabin)) {
+                given().spec(lodgeApi()).delete("/api/bookings/{id}", booking);
+            }
+            given().spec(lodgeApi()).delete("/api/cabins/{id}", cabin);
+        }
+    }
+
+    protected long createCabin() {
+        long id = given()
                 .spec(lodgeApi())
                 .body(new CabinRequest("Test cabin", 4, 100.00))
         .when()
@@ -37,14 +54,12 @@ public abstract class BaseTest {
         .then()
                 .statusCode(201)
                 .extract().jsonPath().getLong("id");
+        removeAfterTest(id);
+        return id;
     }
 
-    @AfterEach
-    void removeCabinAndItsBookings() {
-        for (long bookingId : bookingIds()) {
-            given().spec(lodgeApi()).delete("/api/bookings/{id}", bookingId);
-        }
-        given().spec(lodgeApi()).delete("/api/cabins/{id}", cabinId);
+    protected void removeAfterTest(long cabin) {
+        cabinsToRemove.add(cabin);
     }
 
     /** Sends a request to book this test's cabin and returns the answer, whatever it is. */
@@ -65,11 +80,19 @@ public abstract class BaseTest {
                 .extract().jsonPath().getLong("id");
     }
 
+    protected Response getBooking(long bookingId) {
+        return given().spec(lodgeApi()).get("/api/bookings/{id}", bookingId);
+    }
+
     /** The bookings on this test's cabin. Used to prove how many were made. */
     protected List<Long> bookingIds() {
+        return bookingIds(cabinId);
+    }
+
+    private List<Long> bookingIds(long cabin) {
         return given()
                 .spec(lodgeApi())
-                .queryParam("cabinId", cabinId)
+                .queryParam("cabinId", cabin)
         .when()
                 .get("/api/bookings")
         .then()
