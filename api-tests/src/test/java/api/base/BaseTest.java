@@ -3,6 +3,7 @@ package api.base;
 import api.models.BookingRequest;
 import api.models.CabinRequest;
 import io.restassured.RestAssured;
+import io.restassured.response.Response;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -46,14 +47,19 @@ public abstract class BaseTest {
         given().spec(lodgeApi()).delete("/api/cabins/{id}", cabinId);
     }
 
-    /** Books this test's cabin and returns the booking's id. Used to set up a test. */
-    protected long createBooking(BookingRequest booking) {
+    /** Sends a request to book this test's cabin and returns the answer, whatever it is. */
+    protected Response sendBooking(BookingRequest booking, String key) {
         return given()
                 .spec(lodgeApi())
-                .header("Idempotency-Key", newKey())
+                .header("Idempotency-Key", key)
                 .body(booking)
         .when()
-                .post("/api/cabins/{cabinId}/bookings", cabinId)
+                .post("/api/cabins/{cabinId}/bookings", cabinId);
+    }
+
+    /** Books this test's cabin and returns the booking's id. Used to set up a test. */
+    protected long createBooking(BookingRequest booking) {
+        return sendBooking(booking, newKey())
         .then()
                 .statusCode(201)
                 .extract().jsonPath().getLong("id");
